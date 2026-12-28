@@ -12,3 +12,5 @@
 | 2026-12-27 | **Interactive 3D preview (`.stl`/`.3mf`/`.obj`) in Stage 3** | Owner confirmed interest; lazy-loading Three.js keeps initial page loads instant. |
 | 2026-12-27 | **Free `ntfy` app + Brevo Free for Stage 4 alerts** | Zero credit card, zero cost, hard-capped free tiers. |
 | 2026-12-27 | **Bambu Lab sync deferred to Stage 5 PoC** | Authorization control firmware, LAN-only `ams_mapping` catch, and AMS `remain` ±25–70 g drift require live testing on owner's X2D/A1 Mini before depending on them. |
+| 2026-12-28 | **Realized profit uses actual failed-print waste only (no contingency double-count)** | Quoting keeps an estimated 15% failure contingency, while realized period profitability sets `contingencyCents: 0` so actual waste and contingency are never double-counted. |
+| 2026-12-28 | **Fail-closed `SESSION_SECRET`, secret-free JSON backups & formula-safe exports (Stage 7)** | Prevents accidental deployment with a dev salt, ensures downloadable JSON snapshots never leak password/session/tracking tokens, and protects Excel/LibreOffice bookkeeping exports from OWASP formula injection. |
