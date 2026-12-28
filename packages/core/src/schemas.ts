@@ -1,0 +1,292 @@
+import { z } from 'zod';
+import { ORDER_STATUSES } from './order-state.ts';
+
+export const RECOGNIZED_MODEL_HOSTS: Record<string, string> = {
+  'makerworld.com': 'MakerWorld',
+  'printables.com': 'Printables',
+  'thingiverse.com': 'Thingiverse',
+  'thangs.com': 'Thangs',
+  'cults3d.com': 'Cults3D',
+  'myminifactory.com': 'MyMiniFactory',
+  'grabcad.com': 'GrabCAD',
+};
+
+export interface ExternalUrlValidationResult {
+  valid: boolean;
+  normalizedUrl: string | null;
+  repository: string | null;
+  error?: string;
+}
+
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '::1' ||
+    host === '::' ||
+    host === '0.0.0.0'
+  ) {
+    return true;
+  }
+
+  // IPv6 private/link-local/mapped ranges
+  if (host.includes(':')) {
+    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:') || host.startsWith('::ffff:')) {
+      return true;
+    }
+    return true; // Reject raw IPv6 literals for model links
+  }
+
+  // IPv4 literal check
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      a >= 224
+    ) {
+      return true;
+    }
+    return true; // Reject raw IPv4 literals for safety
+  }
+
+  // Require at least one dot for standard public domain names
+  if (!host.includes('.')) {
+    return true;
+  }
+
+  return false;
+}
+
+export function validateExternalModelUrl(rawUrl: string): ExternalUrlValidationResult {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return { valid: true, normalizedUrl: null, repository: null };
+  }
+  if (trimmed.length > 1000) {
+    return { valid: false, normalizedUrl: null, repository: null, error: 'Model URL must be 1000 characters or fewer.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { valid: false, normalizedUrl: null, repository: null, error: 'Enter a valid https:// model link.' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { valid: false, normalizedUrl: null, repository: null, error: 'Only secure https:// links are allowed.' };
+  }
+
+  if (parsed.username || parsed.password) {
+    return { valid: false, normalizedUrl: null, repository: null, error: 'Model links must not include credentials.' };
+  }
+
+  if (parsed.port && parsed.port !== '443') {
+    return { valid: false, normalizedUrl: null, repository: null, error: 'Model links must use standard HTTPS port 443.' };
+  }
+
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    return { valid: false, normalizedUrl: null, repository: null, error: 'Local or private network addresses are not allowed.' };
+  }
+
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  let repository = 'External Link';
+  for (const [domain, label] of Object.entries(RECOGNIZED_MODEL_HOSTS)) {
+    if (host === domain || host.endsWith(`.${domain}`)) {
+      repository = label;
+      break;
+    }
+  }
+
+  return { valid: true, normalizedUrl: parsed.toString(), repository };
+}
+
+export const filamentBreakdownSchema = z.object({
+  modelGrams: z.number().min(0).max(50000).default(0),
+  supportGrams: z.number().min(0).max(50000).default(0),
+  supportInterfaceGrams: z.number().min(0).max(50000).default(0),
+  flushedGrams: z.number().min(0).max(50000).default(0),
+  primeTowerGrams: z.number().min(0).max(50000).default(0),
+  brimGrams: z.number().min(0).max(50000).default(0),
+  otherGrams: z.number().min(0).max(50000).default(0),
+});
+
+export const quoteFilamentItemSchema = z.object({
+  materialCode: z.string().min(1).max(40),
+  colourName: z.string().max(80).optional(),
+  totalGrams: z.number().min(0).max(50000).optional(),
+  breakdown: filamentBreakdownSchema.optional(),
+});
+
+export const quotePlateSchema = z.object({
+  name: z.string().max(80).optional(),
+  copies: z.number().int().min(1).max(500).default(1),
+  quantitiesAlreadyMultiplied: z.boolean().default(false),
+  printTimeMinutes: z.number().min(0).max(100000).default(0),
+  filaments: z.array(quoteFilamentItemSchema).min(1).max(16),
+});
+
+export const specialOrderModeSchema = z.enum([
+  'unused_spool_formula',
+  'flat_fee',
+  'reduced_custom',
+  'waived',
+]);
+
+export const specialOrderItemSchema = z.object({
+  label: z.string().max(120).optional(),
+  mode: specialOrderModeSchema.default('unused_spool_formula'),
+  spoolWeightGrams: z.number().min(1).max(10000).default(1000),
+  spoolRetailCostCents: z.number().int().min(0).max(1000000),
+  consumedGrams: z.number().min(0).max(50000),
+  spoolsRequired: z.number().int().min(1).max(50).default(1),
+  supplierShippingCents: z.number().int().min(0).max(500000).default(0),
+  supplierTaxCents: z.number().int().min(0).max(500000).default(0),
+  customSurchargeCents: z.number().int().min(0).max(1000000).optional(),
+});
+
+export const quoteCalculationInputSchema = z.object({
+  plates: z.array(quotePlateSchema).min(1).max(50),
+  cadDesignHours: z.number().min(0).max(500).default(0),
+  finishingHours: z.number().min(0).max(500).default(0),
+  isRush: z.boolean().default(false),
+  specialOrders: z.array(specialOrderItemSchema).max(20).default([]),
+  discountPercent: z.number().min(0).max(100).default(0),
+  discountFixedCents: z.number().int().min(0).max(10000000).default(0),
+  stockStatus: z.enum(['in_stock', 'insufficient_stock', 'special_order']).default('in_stock'),
+  classification: z.enum(['instant_estimate', 'reviewed_quote', 'confirmed_order']).default('instant_estimate'),
+});
+
+export const materialRateRuleSchema = z.object({
+  code: z.string().regex(/^[A-Z0-9_]+$/).min(2).max(40),
+  name: z.string().min(1).max(80),
+  ratePer100gCents: z.number().int().min(0).max(500000),
+  machineHourRateOverrideCents: z.number().int().min(0).max(50000).nullable(),
+  requiresEnclosure: z.boolean(),
+  amsCompatible: z.boolean(),
+  description: z.string().max(400),
+  active: z.boolean(),
+});
+
+export const pricingRulesSchema = z.object({
+  currency: z.literal('CAD'),
+  materials: z.array(materialRateRuleSchema).min(1).max(100),
+  machineHourRateCents: z.number().int().min(0).max(50000),
+  minimumOrderCents: z.number().int().min(0).max(100000),
+  cadDesignHourlyCents: z.number().int().min(0).max(500000),
+  finishingHourlyCents: z.number().int().min(0).max(500000),
+  rushSurchargePercent: z.number().min(0).max(300),
+  inventoryReservePercent: z.number().min(0).max(200),
+  standardDepositPercent: z.number().min(0).max(100),
+  standardDepositMinCents: z.number().int().min(0).max(500000),
+  specialOrderDepositPercent: z.number().min(0).max(100),
+  cadDepositPercent: z.number().min(0).max(100),
+  rushDepositPercent: z.number().min(0).max(100),
+  gstEnabled: z.boolean(),
+  gstRatePercent: z.number().min(0).max(30),
+  pstEnabled: z.boolean(),
+  pstRatePercent: z.number().min(0).max(30),
+  inStockMinDays: z.number().int().min(0).max(120),
+  inStockMaxDays: z.number().int().min(0).max(120),
+  insufficientStockMinDays: z.number().int().min(0).max(120),
+  insufficientStockMaxDays: z.number().int().min(0).max(120),
+  specialOrderMinDays: z.number().int().min(0).max(120),
+  specialOrderMaxDays: z.number().int().min(0).max(120),
+});
+
+export const policyEntrySchema = z.object({
+  slug: z.string().regex(/^[a-z0-9-]+$/).min(1).max(60),
+  title: z.string().min(1).max(120),
+  content: z.string().min(1).max(4000),
+});
+
+export const businessSettingsSchema = z.object({
+  businessName: z.string().min(1).max(120),
+  tagline: z.string().max(300),
+  publicPickupArea: z.string().min(1).max(120),
+  contactEmail: z.string().email().max(200),
+  contactPhone: z.string().max(40).default(''),
+  privatePickupAddress: z.string().min(1).max(400),
+  interacEmail: z.string().email().max(200),
+  eTransferInstructionsTemplate: z.string().min(1).max(1000),
+  pickupDeadlineDays: z.number().int().min(1).max(180),
+  policies: z.array(policyEntrySchema).min(1).max(20),
+});
+
+export const publicQuoteRequestSchema = z
+  .object({
+    customerName: z.string().trim().min(2).max(120),
+    customerEmail: z.string().trim().email().max(200),
+    customerPhone: z.string().trim().max(40).optional().default(''),
+    externalModelUrl: z.string().trim().max(1000).optional().default(''),
+    modelDescription: z.string().trim().max(1000).optional().default(''),
+    materials: z
+      .array(
+        z.object({
+          materialCode: z.string().min(1).max(40),
+          colourName: z.string().trim().max(80).default(''),
+        }),
+      )
+      .min(1)
+      .max(12),
+    quantity: z.number().int().min(1).max(500).default(1),
+    dimensionsScale: z.string().trim().max(160).optional().default(''),
+    intendedUse: z.string().trim().max(400).optional().default(''),
+    qualityRequirement: z.enum(['standard', 'strength', 'detail', 'unsure']).default('standard'),
+    notes: z.string().trim().max(2000).optional().default(''),
+    isRush: z.boolean().default(false),
+    knownGrams: z.number().min(0).max(50000).optional(),
+    knownPrintMinutes: z.number().min(0).max(100000).optional(),
+    ipRightsConfirmed: z.literal(true, {
+      errorMap: () => ({ message: 'Please confirm you have permission to print this model.' }),
+    }),
+    policyAccepted: z.literal(true, {
+      errorMap: () => ({ message: 'Please accept our terms, deposit, and local pickup policies.' }),
+    }),
+    turnstileToken: z.string().optional().default(''),
+  })
+  .superRefine((data, ctx) => {
+    const hasUrl = Boolean(data.externalModelUrl?.trim());
+    const hasDesc = Boolean(data.modelDescription?.trim());
+    if (!hasUrl && !hasDesc) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['externalModelUrl'],
+        message: 'Provide a model link (MakerWorld, Printables, Thingiverse, etc.) or describe the part you need.',
+      });
+    }
+    if (hasUrl) {
+      const check = validateExternalModelUrl(data.externalModelUrl);
+      if (!check.valid) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['externalModelUrl'],
+          message: check.error ?? 'Invalid model URL.',
+        });
+      }
+    }
+  });
+
+export const adminLoginSchema = z.object({
+  email: z.string().trim().email().max(200),
+  password: z.string().min(1).max(200),
+});
+
+export const adminQuoteUpdateSchema = z.object({
+  status: z.enum(ORDER_STATUSES).optional(),
+  adminNotes: z.string().max(4000).optional(),
+});
+
+export const adminPricingUpdateSchema = z.object({
+  rules: pricingRulesSchema,
+  notes: z.string().max(300).optional().default('Updated via Admin Dashboard'),
+});
