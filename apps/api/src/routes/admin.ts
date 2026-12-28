@@ -1,4 +1,5 @@
 import {
+  LOW_STOCK_THRESHOLD_G,
   ORDER_STATUS_LABELS,
   adminLoginSchema,
   adminPricingUpdateSchema,
@@ -25,6 +26,7 @@ import {
   getBusinessSettings,
   writeAuditLog,
 } from '../lib/seed.ts';
+import { inventoryRoutes } from './inventory.ts';
 
 const SESSION_COOKIE_NAME = 'cv3dp_admin_session';
 const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -222,33 +224,72 @@ adminRoutes.get('/auth/me', requireAdmin, async (c) => {
 
 // All remaining admin routes require authentication.
 adminRoutes.use('*', requireAdmin);
+adminRoutes.route('/', inventoryRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
-  const [statusCounts, activePricing, printerCountRow, recentQuotes] = await Promise.all([
-    c.env.DB.prepare(
-      `SELECT status, COUNT(*) as cnt FROM quotes GROUP BY status`,
-    ).all<{ status: string; cnt: number }>(),
-    getActivePricingVersion(c.env.DB),
-    c.env.DB.prepare('SELECT COUNT(*) as cnt FROM printers').first<{ cnt: number }>(),
-    c.env.DB.prepare(
-      `SELECT q.id, q.quote_number, q.status, q.customer_name, q.model_repository,
-              q.is_rush, q.estimated_total_cents, q.created_at, p.version_number as pricing_version_number
-       FROM quotes q
-       JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
-       ORDER BY q.created_at DESC
-       LIMIT 6`,
-    ).all<{
-      id: number;
-      quote_number: string;
-      status: OrderStatus;
-      customer_name: string;
-      model_repository: string | null;
-      is_rush: number;
-      estimated_total_cents: number | null;
-      created_at: string;
-      pricing_version_number: number;
-    }>(),
-  ]);
+  const [statusCounts, activePricing, printerCountRow, recentQuotes, spoolStats, resCountRow, lowStockRows] =
+    await Promise.all([
+      c.env.DB.prepare(
+        `SELECT status, COUNT(*) as cnt FROM quotes GROUP BY status`,
+      ).all<{ status: string; cnt: number }>(),
+      getActivePricingVersion(c.env.DB),
+      c.env.DB.prepare('SELECT COUNT(*) as cnt FROM printers').first<{ cnt: number }>(),
+      c.env.DB.prepare(
+        `SELECT q.id, q.quote_number, q.status, q.customer_name, q.model_repository,
+                q.is_rush, q.estimated_total_cents, q.created_at, p.version_number as pricing_version_number
+         FROM quotes q
+         JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
+         ORDER BY q.created_at DESC
+         LIMIT 6`,
+      ).all<{
+        id: number;
+        quote_number: string;
+        status: OrderStatus;
+        customer_name: string;
+        model_repository: string | null;
+        is_rush: number;
+        estimated_total_cents: number | null;
+        created_at: string;
+        pricing_version_number: number;
+      }>(),
+      c.env.DB.prepare(
+        `SELECT COUNT(*) as active_spools,
+                COALESCE(SUM(remaining_g), 0) as total_physical_g,
+                COALESCE(SUM(reserved_g), 0) as total_reserved_g,
+                COALESCE(SUM(CASE WHEN (remaining_g - reserved_g) < ?1 THEN 1 ELSE 0 END), 0) as low_stock_count
+         FROM spools WHERE status = 'active'`,
+      )
+        .bind(LOW_STOCK_THRESHOLD_G)
+        .first<{
+          active_spools: number;
+          total_physical_g: number;
+          total_reserved_g: number;
+          low_stock_count: number;
+        }>(),
+      c.env.DB.prepare(
+        `SELECT COUNT(*) as cnt FROM spool_reservations WHERE status = 'active'`,
+      ).first<{ cnt: number }>(),
+      c.env.DB.prepare(
+        `SELECT s.id, s.spool_code, s.remaining_g, s.reserved_g, s.location,
+                p.colour_name, p.material_code, p.swatch_hex
+         FROM spools s
+         JOIN filament_products p ON p.id = s.product_id
+         WHERE s.status = 'active' AND (s.remaining_g - s.reserved_g) < ?1
+         ORDER BY (s.remaining_g - s.reserved_g) ASC
+         LIMIT 5`,
+      )
+        .bind(LOW_STOCK_THRESHOLD_G)
+        .all<{
+          id: number;
+          spool_code: string;
+          remaining_g: number;
+          reserved_g: number;
+          location: string;
+          colour_name: string;
+          material_code: string;
+          swatch_hex: string;
+        }>(),
+    ]);
 
   const countsByStatus: Record<string, number> = {};
   let totalQuotes = 0;
@@ -266,8 +307,24 @@ adminRoutes.get('/dashboard', async (c) => {
       awaitingDeposit: countsByStatus.awaiting_deposit ?? 0,
       activePricingVersion: activePricing.versionNumber,
       printerCount: printerCountRow?.cnt ?? 0,
+      activeSpoolCount: spoolStats?.active_spools ?? 0,
+      lowStockCount: spoolStats?.low_stock_count ?? 0,
+      activeReservationCount: resCountRow?.cnt ?? 0,
+      totalPhysicalGrams: Math.round(spoolStats?.total_physical_g ?? 0),
+      totalReservedGrams: Math.round(spoolStats?.total_reserved_g ?? 0),
     },
     countsByStatus,
+    lowStockSpools: (lowStockRows.results ?? []).map((s) => ({
+      id: s.id,
+      spoolCode: s.spool_code,
+      materialCode: s.material_code,
+      colourName: s.colour_name,
+      swatchHex: s.swatch_hex,
+      location: s.location,
+      remainingG: Math.round(s.remaining_g * 10) / 10,
+      reservedG: Math.round(s.reserved_g * 10) / 10,
+      availableG: Math.max(0, Math.round((s.remaining_g - s.reserved_g) * 10) / 10),
+    })),
     recentQuotes: (recentQuotes.results ?? []).map((q) => ({
       id: q.id,
       quoteNumber: q.quote_number,

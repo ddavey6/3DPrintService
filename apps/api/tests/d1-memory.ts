@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
@@ -74,11 +74,14 @@ class MemoryPreparedStatement {
 
 export function createMemoryD1(): D1Database {
   const db = new DatabaseSync(':memory:');
-  const migrationSql = readFileSync(
-    join(import.meta.dirname, '../migrations/0001_initial.sql'),
-    'utf8',
-  );
-  db.exec(migrationSql);
+  const migrationsDir = join(import.meta.dirname, '../migrations');
+  const migrationFiles = readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  for (const file of migrationFiles) {
+    const migrationSql = readFileSync(join(migrationsDir, file), 'utf8');
+    db.exec(migrationSql);
+  }
 
   const adapter = {
     prepare(sql: string) {

@@ -1,5 +1,7 @@
 import {
+  LOW_STOCK_THRESHOLD_G,
   calculateQuote,
+  classifyProductAvailability,
   publicQuoteRequestSchema,
   quoteCalculationInputSchema,
   toCustomerFriendlyStatus,
@@ -102,10 +104,130 @@ publicRoutes.get('/config', async (c) => {
     printers,
     features: {
       directFileUploadsEnabled: false,
-      liveSpoolInventoryEnabled: false,
+      liveSpoolInventoryEnabled: true,
       turnstileEnabled: Boolean(turnstileSiteKey) && !turnstileBypass,
       turnstileSiteKey: turnstileBypass ? '' : turnstileSiteKey,
     },
+  });
+});
+
+publicRoutes.get('/catalogue', async (c) => {
+  const materialFilter = c.req.query('material')?.trim() || '';
+  const availabilityFilter = c.req.query('availability')?.trim() || 'all';
+  const search = c.req.query('q')?.trim().toLowerCase() || '';
+
+  const [activePricing, rowsResult] = await Promise.all([
+    getActivePricingVersion(c.env.DB),
+    c.env.DB.prepare(
+      `SELECT p.id, p.manufacturer, p.material_code, p.material_type, p.product_name,
+              p.colour_name, p.colour_code, p.swatch_hex, p.swatch_hexes_json,
+              p.nominal_weight_g, p.format, p.characteristics,
+              p.printer_compatibility_json, p.ams_compatible, p.special_orderable, p.is_active,
+              COALESCE(SUM(CASE WHEN s.status = 'active' THEN s.remaining_g ELSE 0 END), 0) as physical_g,
+              COALESCE(SUM(CASE WHEN s.status = 'active' THEN s.reserved_g ELSE 0 END), 0) as reserved_g
+       FROM filament_products p
+       LEFT JOIN spools s ON s.product_id = p.id AND s.status = 'active'
+       WHERE p.is_active = 1
+       GROUP BY p.id
+       ORDER BY (COALESCE(SUM(CASE WHEN s.status = 'active' THEN s.remaining_g - s.reserved_g ELSE 0 END), 0) > 0) DESC,
+                p.material_code ASC, p.manufacturer ASC, p.colour_name ASC`,
+    ).all<{
+      id: number;
+      manufacturer: string;
+      material_code: string;
+      material_type: string;
+      product_name: string;
+      colour_name: string;
+      colour_code: string;
+      swatch_hex: string;
+      swatch_hexes_json: string;
+      nominal_weight_g: number;
+      format: string;
+      characteristics: string;
+      printer_compatibility_json: string;
+      ams_compatible: number;
+      special_orderable: number;
+      is_active: number;
+      physical_g: number;
+      reserved_g: number;
+    }>(),
+  ]);
+
+  const rateMap = new Map(
+    activePricing.rules.materials.map((m) => [m.code, m]),
+  );
+
+  let items = (rowsResult.results ?? []).map((row) => {
+    const rate = rateMap.get(row.material_code);
+    const avail = classifyProductAvailability({
+      isActive: row.is_active === 1,
+      specialOrderable: row.special_orderable === 1,
+      physicalGrams: Number(row.physical_g || 0),
+      reservedGrams: Number(row.reserved_g || 0),
+      lowStockThresholdG: LOW_STOCK_THRESHOLD_G,
+    });
+    const isSpecial = avail.status === 'special_order';
+    const isLimited = avail.status === 'limited_stock';
+    const turnaroundMinDays = isSpecial
+      ? activePricing.rules.specialOrderMinDays
+      : isLimited
+        ? activePricing.rules.inStockMinDays
+        : activePricing.rules.inStockMinDays;
+    const turnaroundMaxDays = isSpecial
+      ? activePricing.rules.specialOrderMaxDays
+      : activePricing.rules.inStockMaxDays;
+
+    return {
+      id: row.id,
+      manufacturer: row.manufacturer,
+      materialCode: row.material_code,
+      materialType: row.material_type,
+      materialName: rate?.name ?? row.product_name,
+      productName: row.product_name,
+      colourName: row.colour_name,
+      colourCode: row.colour_code,
+      swatchHex: row.swatch_hex,
+      swatchHexes: JSON.parse(row.swatch_hexes_json) as string[],
+      nominalWeightG: row.nominal_weight_g,
+      format: row.format,
+      characteristics: row.characteristics,
+      printerCompatibility: JSON.parse(row.printer_compatibility_json) as string[],
+      amsCompatible: row.ams_compatible === 1,
+      specialOrderable: row.special_orderable === 1,
+      ratePer100gCents: rate?.ratePer100gCents ?? 1200,
+      availabilityStatus: avail.status,
+      availableGrams: avail.availableGrams,
+      turnaroundMinDays,
+      turnaroundMaxDays,
+    };
+  });
+
+  if (materialFilter) {
+    items = items.filter((item) => item.materialCode === materialFilter);
+  }
+  if (availabilityFilter === 'in_stock') {
+    items = items.filter(
+      (item) => item.availabilityStatus === 'in_stock' || item.availabilityStatus === 'limited_stock',
+    );
+  } else if (availabilityFilter === 'special_order') {
+    items = items.filter((item) => item.availabilityStatus === 'special_order');
+  }
+  if (search) {
+    items = items.filter(
+      (item) =>
+        item.colourName.toLowerCase().includes(search) ||
+        item.manufacturer.toLowerCase().includes(search) ||
+        item.productName.toLowerCase().includes(search) ||
+        item.materialName.toLowerCase().includes(search) ||
+        item.colourCode.toLowerCase().includes(search),
+    );
+  }
+
+  c.header('Cache-Control', 'public, max-age=15');
+  return c.json({
+    pricingVersionNumber: activePricing.versionNumber,
+    count: items.length,
+    items,
   });
 });
 
