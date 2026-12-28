@@ -2,6 +2,7 @@ import type {
   AvailabilityStatus,
   BusinessSettings,
   CustomerFriendlyStatus,
+  ModelDimensions,
   OrderStatus,
   PricingRules,
   PublicBusinessSettings,
@@ -34,6 +35,9 @@ export interface PublicConfigResponse {
   printers: PublicPrinterInfo[];
   features: {
     directFileUploadsEnabled: boolean;
+    storageProvider?: string;
+    maxUploadBytes?: number;
+    maxFilesPerQuote?: number;
     liveSpoolInventoryEnabled: boolean;
     turnstileEnabled: boolean;
     turnstileSiteKey: string;
@@ -216,6 +220,55 @@ export interface ImportPreviewResponse {
   rows: ImportPreviewRow[];
 }
 
+export interface QuoteFileSummary {
+  id: number;
+  originalFilename: string;
+  sanitizedFilename?: string;
+  fileExt: string;
+  fileKind: string;
+  sizeBytes: number;
+  storageProvider?: string;
+  sha256Hex?: string;
+  dimensions: ModelDimensions | null;
+  metadata: Record<string, unknown>;
+  expiresAt: string;
+  createdAt: string;
+}
+
+export interface DepositInstructions {
+  interacEmail: string;
+  depositCents: number;
+  reference: string;
+  instructions: string;
+}
+
+export interface InventoryCheckLine {
+  plateIndex: number;
+  plateName: string;
+  materialCode: string;
+  colourName?: string;
+  matchedProductId: number | null;
+  matchedProductName: string | null;
+  estimatedGrams: number;
+  requiredGrams: number;
+  availableGrams: number;
+  shortfallGrams: number;
+  nominalWeightG: number;
+  retailPriceCadCents: number | null;
+  suggestedSpoolsToOrder: number;
+  status: 'in_stock' | 'insufficient_stock' | 'special_order';
+}
+
+export interface PrinterCompatibilityResult {
+  id: number;
+  code: string;
+  name: string;
+  isEnclosed: boolean;
+  amsModel: string | null;
+  compatible: boolean;
+  reasons: string[];
+}
+
 export interface TrackedQuoteResponse {
   quoteNumber: string;
   status: OrderStatus;
@@ -233,6 +286,12 @@ export interface TrackedQuoteResponse {
   isRush: boolean;
   pricingVersionNumber: number;
   estimate: QuoteCalculationResult | null;
+  approvedQuote: (QuoteCalculationResult & { publicNote?: string }) | null;
+  approvedAt: string | null;
+  quoteExpiresAt: string | null;
+  acceptedAt: string | null;
+  depositInstructions: DepositInstructions | null;
+  files: QuoteFileSummary[];
   createdAt: string;
   updatedAt: string;
 }
@@ -327,6 +386,13 @@ export interface AdminQuoteDetail {
     pricingVersionNumber: number;
     pricingSnapshot: PricingRules;
     estimate: QuoteCalculationResult | null;
+    reviewedInput: { input: QuoteCalculationInput; filamentProductIds?: Array<number | null> } | null;
+    approvedQuote: (QuoteCalculationResult & { publicNote?: string }) | null;
+    approvedAt: string | null;
+    quoteExpiresAt: string | null;
+    acceptedAt: string | null;
+    assignedPrinterId: number | null;
+    customerTrackingPath: string | null;
     adminNotes: string;
     ipRightsConfirmed: boolean;
     policyAccepted: boolean;
@@ -334,6 +400,16 @@ export interface AdminQuoteDetail {
     createdAt: string;
     updatedAt: string;
   };
+  files: QuoteFileSummary[];
+  slicerImports: Array<{
+    id: number;
+    sourceType: string;
+    filename: string;
+    confidence: number | null;
+    extractedSummary: Record<string, unknown>;
+    warnings: string[];
+    createdAt: string;
+  }>;
   events: Array<{
     id: number;
     fromStatus: string | null;
@@ -602,4 +678,117 @@ export const api = {
       `/api/admin/reservations/${id}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
+
+  // Stage 3: Private File Uploads, Workbench Recalculation & Quote Approval
+  uploadQuoteFile: async (
+    trackingToken: string,
+    file: File,
+    dimensions?: ModelDimensions | null,
+  ): Promise<{ file: QuoteFileSummary }> => {
+    const form = new FormData();
+    form.append('file', file);
+    if (dimensions) {
+      form.append('dimensionsJson', JSON.stringify(dimensions));
+    }
+    const res = await fetch(`/api/public/quotes/${encodeURIComponent(trackingToken)}/files`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    });
+    let data: unknown = null;
+    try {
+      data = await res.json();
+    } catch {
+      // non-JSON
+    }
+    if (!res.ok) {
+      const msg =
+        typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string'
+          ? data.error
+          : `Upload failed (${res.status})`;
+      throw new Error(msg);
+    }
+    return data as { file: QuoteFileSummary };
+  },
+  acceptQuote: (trackingToken: string, body: { acceptedTerms: true; customerNote?: string }) =>
+    apiRequest<{
+      ok: boolean;
+      status: OrderStatus;
+      customerStatus: CustomerFriendlyStatus;
+      acceptedAt: string;
+      approvedQuote: QuoteCalculationResult & { publicNote?: string };
+      depositInstructions: DepositInstructions;
+    }>(`/api/public/quotes/${encodeURIComponent(trackingToken)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  downloadQuoteFileBytes: async (quoteId: number, fileId: number): Promise<Uint8Array> => {
+    const res = await fetch(`/api/admin/quotes/${quoteId}/files/${fileId}/download`, {
+      credentials: 'same-origin',
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to download file (${res.status}).`);
+    }
+    return new Uint8Array(await res.arrayBuffer());
+  },
+  deleteQuoteFile: (quoteId: number, fileId: number) =>
+    apiRequest<{ ok: boolean; id: number }>(`/api/admin/quotes/${quoteId}/files/${fileId}`, {
+      method: 'DELETE',
+    }),
+  cleanupExpiredFiles: () =>
+    apiRequest<{ ok: boolean; deletedCount: number }>('/api/admin/files/cleanup-expired', {
+      method: 'POST',
+    }),
+  recalculateQuote: (
+    quoteId: number,
+    body: {
+      input: QuoteCalculationInput;
+      assignedPrinterId?: number | null;
+      saveAsPrepared?: boolean;
+      filamentProductIds?: Array<number | null>;
+      slicerImport?: {
+        sourceType: 'sliced_3mf' | 'unsliced_3mf' | 'gcode' | 'screenshot_ocr' | 'manual';
+        filename?: string;
+        confidence?: number | null;
+        extractedSummary?: Record<string, unknown>;
+        warnings?: string[];
+      };
+    },
+  ) =>
+    apiRequest<{
+      pricingVersionNumber: number;
+      status: OrderStatus;
+      statusLabel: string;
+      result: QuoteCalculationResult;
+      inventoryChecks: InventoryCheckLine[];
+      overallStockStatus: 'in_stock' | 'insufficient_stock' | 'special_order';
+      printerCompatibility: PrinterCompatibilityResult[];
+    }>(`/api/admin/quotes/${quoteId}/recalculate`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  approveQuote: (
+    quoteId: number,
+    body: {
+      input?: QuoteCalculationInput;
+      assignedPrinterId?: number | null;
+      filamentProductIds?: Array<number | null>;
+      expiryDays?: number;
+      publicNote?: string;
+      allowProcurementExceedsTotal?: boolean;
+    },
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      id: number;
+      quoteNumber: string;
+      status: OrderStatus;
+      statusLabel: string;
+      approvedAt: string;
+      quoteExpiresAt: string;
+      approvedQuote: QuoteCalculationResult & { publicNote?: string };
+    }>(`/api/admin/quotes/${quoteId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };

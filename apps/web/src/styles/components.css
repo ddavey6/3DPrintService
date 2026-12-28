@@ -1025,14 +1025,21 @@
 
 .admin-quotes-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
   align-items: start;
+  width: 100%;
+  max-width: 100%;
+}
+
+.admin-quotes-grid > * {
+  min-width: 0;
+  max-width: 100%;
 }
 
 @media (min-width: 960px) {
   .admin-quotes-grid {
-    grid-template-columns: 0.9fr 1.1fr;
+    grid-template-columns: minmax(250px, 310px) minmax(0, 1fr);
   }
 }
 
@@ -1248,4 +1255,195 @@
 .spool-card.over-reserved {
   border-color: var(--color-danger-border);
 }
+
+/* ---------- Stage 3: File Dropzone & 3D Preview ---------- */
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-5) var(--space-4);
+  border: 2px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-inset);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.dropzone:hover,
+.dropzone.dragging {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.file-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.viewer-card {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-inset);
+}
+
+.viewer-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: 300px;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.viewer-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.viewer-canvas canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: none;
+}
+
+.viewer-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.72);
+  padding: var(--space-4);
+  text-align: center;
+}
+
+[data-theme='dark'] .viewer-overlay {
+  background: rgba(21, 25, 24, 0.78);
+}
+
+.viewer-hint {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.8);
+  color: #20302b;
+  pointer-events: none;
+}
+
+[data-theme='dark'] .viewer-hint {
+  background: rgba(20, 26, 24, 0.82);
+  color: #dce4e1;
+}
+
+.viewer-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 200px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.viewer-thumb {
+  max-height: 240px;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- Stage 3: Quote Workbench & Deposit Instructions ---------- */
+.workbench-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-inset);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workbench-plate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workbench-plate input[type='file'],
+.workbench-plate .select,
+.workbench-plate .input {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.workbench-section code {
+  word-break: break-word;
+}
+
+.ocr-paste-zone {
+  padding: var(--space-3);
+  border: 1.5px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  text-align: center;
+  cursor: pointer;
+}
+
+.ocr-paste-zone:focus,
+.ocr-paste-zone:hover {
+  outline: none;
+  border-color: var(--color-accent);
+}
+
+.ocr-preview-img {
+  max-height: 150px;
+  max-width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+}
+
+.deposit-card {
+  padding: var(--space-4);
+  border: 1.5px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background: var(--color-accent-soft);
+}
+
+.progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--color-border);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--color-accent);
+  transition: width 0.2s ease;
+}
+
 

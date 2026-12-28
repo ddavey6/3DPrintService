@@ -1,15 +1,38 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { AVAILABILITY_LABELS, formatCad, type QuoteCalculationResult } from '@cv3dp/core';
+import { Suspense, lazy, useEffect, useState, type DragEvent, type FormEvent } from 'react';
+import {
+  AVAILABILITY_LABELS,
+  MAX_FILES_PER_QUOTE,
+  MAX_UPLOAD_BYTES,
+  formatCad,
+  validateUploadedModelFile,
+  type ModelDimensions,
+  type QuoteCalculationResult,
+} from '@cv3dp/core';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type PublicCatalogueItem } from '../api/client.ts';
 import { ColourSwatch } from '../components/ColourSwatch.tsx';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
+
+const ModelPreview3D = lazy(() => import('../components/ModelPreview3D.tsx'));
 
 interface MaterialRow {
   id: number;
   materialCode: string;
   colourName: string;
   productId?: number;
+}
+
+interface PendingUploadFile {
+  id: number;
+  file: File;
+  fileKind: string;
+  dimensions: ModelDimensions | null;
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function QuoteRequestPage() {
@@ -28,6 +51,15 @@ export function QuoteRequestPage() {
   const [matRows, setMatRows] = useState<MaterialRow[]>([
     { id: 1, materialCode: initialMat, colourName: initialColour, productId: initialProductId },
   ]);
+
+  // Stage 3 model file uploads & lazy 3D preview
+  const [selectedFiles, setSelectedFiles] = useState<PendingUploadFile[]>([]);
+  const [activeFileId, setActiveFileId] = useState<number | null>(null);
+  const [nextFileId, setNextFileId] = useState(1);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -56,8 +88,14 @@ export function QuoteRequestPage() {
     trackingPath: string;
     trackingToken: string;
     estimate: QuoteCalculationResult | null;
+    uploadedFilenames: string[];
+    uploadWarnings: string[];
   } | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const maxFiles = config.features.maxFilesPerQuote ?? MAX_FILES_PER_QUOTE;
+  const maxBytes = config.features.maxUploadBytes ?? MAX_UPLOAD_BYTES;
+  const uploadsEnabled = config.features.directFileUploadsEnabled;
 
   useEffect(() => {
     api
@@ -67,6 +105,67 @@ export function QuoteRequestPage() {
         // Non-blocking: customer can still type any preferred colour manually.
       });
   }, []);
+
+  const addIncomingFiles = async (fileList: FileList | File[]) => {
+    setFileError(null);
+    const incoming = Array.from(fileList);
+    if (incoming.length === 0) return;
+
+    if (selectedFiles.length + incoming.length > maxFiles) {
+      setFileError(`You can attach up to ${maxFiles} model files per quote request.`);
+      return;
+    }
+
+    const accepted: PendingUploadFile[] = [];
+    let seq = nextFileId;
+    const errors: string[] = [];
+
+    for (const file of incoming) {
+      if (file.size > maxBytes) {
+        errors.push(`${file.name}: exceeds ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const check = validateUploadedModelFile(file.name, bytes);
+      if (!check.valid || !check.fileKind) {
+        errors.push(`${file.name}: ${check.error ?? 'Invalid model file.'}`);
+        continue;
+      }
+      accepted.push({
+        id: seq++,
+        file,
+        fileKind: check.fileKind,
+        dimensions: null,
+      });
+    }
+
+    setNextFileId(seq);
+    if (accepted.length > 0) {
+      setSelectedFiles((prev) => [...prev, ...accepted]);
+      setActiveFileId((prev) => prev ?? accepted[0]!.id);
+    }
+    if (errors.length > 0) {
+      setFileError(errors.join(' '));
+    }
+  };
+
+  const handleFileDrop = (e: DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files?.length) {
+      void addIncomingFiles(e.dataTransfer.files);
+    }
+  };
+
+  const removeFile = (id: number) => {
+    setSelectedFiles((prev) => {
+      const next = prev.filter((f) => f.id !== id);
+      if (activeFileId === id) {
+        setActiveFileId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  };
 
   const addMaterialRow = () => {
     const id = nextId;
@@ -86,6 +185,7 @@ export function QuoteRequestPage() {
     e.preventDefault();
     setSubmitting(true);
     setError(null);
+    setUploadStatus(null);
 
     const gramsVal = knownGrams.trim() ? Number(knownGrams) : undefined;
     const totalMins =
@@ -100,6 +200,7 @@ export function QuoteRequestPage() {
         customerPhone,
         externalModelUrl,
         modelDescription,
+        hasPendingFiles: selectedFiles.length > 0,
         materials: matRows.map((r) => ({
           materialCode: r.materialCode,
           colourName: r.colourName,
@@ -116,14 +217,43 @@ export function QuoteRequestPage() {
         ipRightsConfirmed,
         policyAccepted,
       });
-      setSubmitted(res);
+
+      const uploadedFilenames: string[] = [];
+      const uploadWarnings: string[] = [];
+      for (let i = 0; i < selectedFiles.length; i++) {
+        const item = selectedFiles[i]!;
+        setUploadStatus(`Uploading file ${i + 1} of ${selectedFiles.length}: ${item.file.name}...`);
+        try {
+          const up = await api.uploadQuoteFile(res.trackingToken, item.file, item.dimensions);
+          uploadedFilenames.push(up.file.originalFilename);
+        } catch (upErr) {
+          uploadWarnings.push(
+            `${item.file.name}: ${upErr instanceof Error ? upErr.message : 'Upload failed'}`,
+          );
+        }
+      }
+
+      setUploadStatus(null);
+      setSubmitted({
+        ...res,
+        uploadedFilenames,
+        uploadWarnings,
+      });
+      setSelectedFiles([]);
+      setActiveFileId(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
+      setUploadStatus(null);
       setError(err instanceof Error ? err.message : 'Unable to submit quote request.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const activePreviewFile = selectedFiles.find((f) => f.id === activeFileId) ?? null;
+  const activeSwatch = matRows[0]?.productId
+    ? catalogue.find((c) => c.id === matRows[0]!.productId)?.swatchHex
+    : undefined;
 
   if (submitted) {
     const fullTrackingUrl = `${window.location.origin}${submitted.trackingPath}`;
@@ -177,6 +307,26 @@ export function QuoteRequestPage() {
           </div>
         </div>
 
+        {submitted.uploadedFilenames.length > 0 && (
+          <div className="panel-subtle stack-sm">
+            <strong className="small">Uploaded Private Model Files ({submitted.uploadedFilenames.length})</strong>
+            <ul style={{ margin: '0 0 0 18px' }}>
+              {submitted.uploadedFilenames.map((name, idx) => (
+                <li key={idx} className="mono xsmall">{name}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {submitted.uploadWarnings.length > 0 && (
+          <div className="callout callout-warn small stack-sm">
+            <strong>Some files could not be uploaded:</strong>
+            {submitted.uploadWarnings.map((w, i) => (
+              <div key={i}>{w}</div>
+            ))}
+          </div>
+        )}
+
         <div className="row">
           <Link to={submitted.trackingPath} className="btn btn-primary">
             Open Tracking Page
@@ -207,12 +357,12 @@ export function QuoteRequestPage() {
       <div className="section-header" style={{ marginBottom: 0 }}>
         <h1>Request a Free Quote</h1>
         <p className="muted">
-          Send us a link to a 3D model (MakerWorld, Printables, Thingiverse, etc.) or describe what you need. We will slice it in Bambu Studio and confirm the final CAD price.
+          Upload your 3D model files directly, send a link (MakerWorld, Printables, Thingiverse, etc.), or describe what you need. We will slice it in Bambu Studio and confirm the final CAD price.
         </p>
       </div>
 
       <div className="callout">
-        <strong>Need a model?</strong> Find one below, copy the page URL, and paste it into the form. Direct <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, and <code>.step</code> file uploads (backed by private Google Drive storage) + interactive 3D preview launch in <strong>Stage 3</strong>.
+        <strong>Need a model?</strong> Browse popular libraries below, download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here — or simply paste the model link.
         <div className="repo-links">
           <a href="https://makerworld.com" target="_blank" rel="noopener noreferrer" className="repo-link">
             MakerWorld
@@ -228,6 +378,96 @@ export function QuoteRequestPage() {
 
       <form className="panel panel-lg stack" onSubmit={handleSubmit}>
         <h3>1. Your Model</h3>
+
+        {uploadsEnabled && (
+          <div className="stack-sm">
+            <label
+              htmlFor="quote-file-input"
+              className={`dropzone${dragging ? ' dragging' : ''}`}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={handleFileDrop}
+            >
+              <strong className="small">Upload 3D Model File(s) — Optional</strong>
+              <span className="xsmall muted">
+                Drag &amp; drop or tap to choose <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> (up to {maxFiles} files, {Math.round(maxBytes / (1024 * 1024))} MB each). Kept strictly private.
+              </span>
+              <input
+                id="quote-file-input"
+                type="file"
+                accept=".stl,.3mf,.obj,.step,.stp"
+                multiple
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void addIncomingFiles(e.target.files);
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </label>
+
+            {fileError && <div className="callout callout-danger small">{fileError}</div>}
+
+            {selectedFiles.length > 0 && (
+              <div className="stack-sm">
+                {selectedFiles.map((item) => (
+                  <div key={item.id} className="file-item" data-testid={`pending-file-${item.id}`}>
+                    <div className="stack-sm" style={{ gap: '2px', minWidth: 0 }}>
+                      <span className="mono small" style={{ fontWeight: 600, wordBreak: 'break-all' }}>
+                        {item.file.name}
+                      </span>
+                      <span className="xsmall muted">
+                        {formatFileSize(item.file.size)} · {item.fileKind}
+                        {item.dimensions
+                          ? ` · ${item.dimensions.xMm}×${item.dimensions.yMm}×${item.dimensions.zMm} mm`
+                          : ''}
+                      </span>
+                    </div>
+                    <div className="row" style={{ gap: '6px' }}>
+                      {selectedFiles.length > 1 && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${activeFileId === item.id ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => setActiveFileId(item.id)}
+                        >
+                          {activeFileId === item.id ? 'Previewing' : 'Preview 3D'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => removeFile(item.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {activePreviewFile && (
+              <Suspense fallback={<div className="panel-subtle small muted">Loading 3D model preview...</div>}>
+                <ModelPreview3D
+                  file={activePreviewFile.file}
+                  filename={activePreviewFile.file.name}
+                  swatchHex={activeSwatch}
+                  onDimensionsMeasured={(dims) => {
+                    setSelectedFiles((prev) =>
+                      prev.map((f) => (f.id === activePreviewFile.id ? { ...f, dimensions: dims } : f)),
+                    );
+                  }}
+                  onApplyScaleText={(text) => setDimensionsScale(text)}
+                />
+              </Suspense>
+            )}
+          </div>
+        )}
+
         <div className="field">
           <label htmlFor="quote-url">Model Link (HTTPS URL)</label>
           <input
@@ -244,7 +484,7 @@ export function QuoteRequestPage() {
         </div>
 
         <div className="field">
-          <label htmlFor="quote-desc">Model Description / CAD Idea (required if no link)</label>
+          <label htmlFor="quote-desc">Model Description / CAD Idea (required if no file or link)</label>
           <textarea
             id="quote-desc"
             className="textarea"
@@ -570,6 +810,7 @@ export function QuoteRequestPage() {
           </label>
         </div>
 
+        {uploadStatus && <div className="callout small">{uploadStatus}</div>}
         {error && <div className="callout callout-danger">{error}</div>}
 
         <div>
@@ -579,7 +820,7 @@ export function QuoteRequestPage() {
             className="btn btn-primary"
             disabled={submitting}
           >
-            {submitting ? 'Submitting Request...' : 'Submit Free Quote Request'}
+            {uploadStatus || (submitting ? 'Submitting Request...' : 'Submit Free Quote Request')}
           </button>
         </div>
       </form>

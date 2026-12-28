@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   ALLOWED_ORDER_TRANSITIONS,
   ORDER_STATUS_LABELS,
@@ -9,9 +9,15 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import {
   api,
+  type AdminCatalogueProduct,
+  type AdminPrinterInfo,
   type AdminQuoteDetail,
   type AdminQuoteListItem,
+  type QuoteFileSummary,
 } from '../../api/client.ts';
+import { QuoteWorkbench } from '../../components/QuoteWorkbench.tsx';
+
+const ModelPreview3D = lazy(() => import('../../components/ModelPreview3D.tsx'));
 
 const FILTER_CHIPS: Array<{ value: string; label: string }> = [
   { value: '', label: 'All' },
@@ -19,12 +25,22 @@ const FILTER_CHIPS: Array<{ value: string; label: string }> = [
   { value: 'awaiting_review', label: 'Review' },
   { value: 'awaiting_slicing', label: 'Slicing' },
   { value: 'quote_prepared', label: 'Prepared' },
+  { value: 'awaiting_customer_acceptance', label: 'Sent' },
+  { value: 'awaiting_deposit', label: 'Deposit Due' },
   { value: 'cancelled', label: 'Cancelled' },
 ];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export function AdminQuotesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [quotes, setQuotes] = useState<AdminQuoteListItem[]>([]);
+  const [catalogueProducts, setCatalogueProducts] = useState<AdminCatalogueProduct[]>([]);
+  const [printers, setPrinters] = useState<AdminPrinterInfo[]>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -36,6 +52,14 @@ export function AdminQuotesPage() {
   const [draftNotes, setDraftNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+
+  // 3D Preview modal state for attached customer files
+  const [previewState, setPreviewState] = useState<{
+    filename: string;
+    bytes: Uint8Array | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
 
   const loadQuotes = useCallback(async () => {
     setLoading(true);
@@ -53,6 +77,17 @@ export function AdminQuotesPage() {
   useEffect(() => {
     void loadQuotes();
   }, [loadQuotes]);
+
+  useEffect(() => {
+    Promise.all([api.listAdminCatalogue(), api.getPrinters()])
+      .then(([cat, pr]) => {
+        setCatalogueProducts(cat.products);
+        setPrinters(pr.printers);
+      })
+      .catch(() => {
+        // Non-blocking fallback
+      });
+  }, []);
 
   const loadDetail = useCallback(async (id: number) => {
     setSaveMessage(null);
@@ -93,6 +128,33 @@ export function AdminQuotesPage() {
     }
   };
 
+  const handleOpenFilePreview = async (file: QuoteFileSummary) => {
+    if (!detail) return;
+    setPreviewState({ filename: file.originalFilename, bytes: null, loading: true, error: null });
+    try {
+      const bytes = await api.downloadQuoteFileBytes(detail.quote.id, file.id);
+      setPreviewState({ filename: file.originalFilename, bytes, loading: false, error: null });
+    } catch (err) {
+      setPreviewState({
+        filename: file.originalFilename,
+        bytes: null,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Unable to load 3D file.',
+      });
+    }
+  };
+
+  const handleDeleteFile = async (file: QuoteFileSummary) => {
+    if (!detail) return;
+    if (!window.confirm(`Delete "${file.originalFilename}" from private storage?`)) return;
+    try {
+      await api.deleteQuoteFile(detail.quote.id, file.id);
+      await loadDetail(detail.quote.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete file.');
+    }
+  };
+
   const allowedNextStatuses: OrderStatus[] = detail
     ? [detail.quote.status, ...ALLOWED_ORDER_TRANSITIONS[detail.quote.status]]
     : [];
@@ -100,8 +162,10 @@ export function AdminQuotesPage() {
   return (
     <div className="stack">
       <div>
-        <h1>Quotes</h1>
-        <p className="small muted">Search, review model links, and update quote statuses. Pricing snapshots stay locked to their original version.</p>
+        <h1>Quotes &amp; Workbench</h1>
+        <p className="small muted">
+          Inspect private uploads in 3D, import sliced <code>.gcode.3mf</code> or screenshots, check live stock, and approve CAD quotes.
+        </p>
       </div>
 
       <div className="row">
@@ -164,7 +228,7 @@ export function AdminQuotesPage() {
                   </span>
                 </div>
                 <div className="xsmall soft">
-                  {q.modelRepository || 'Description only'} · Qty {q.quantity} · v{q.pricingVersionNumber}
+                  {q.modelRepository || 'Uploaded / description'} · Qty {q.quantity} · v{q.pricingVersionNumber}
                 </div>
               </button>
             ))
@@ -176,7 +240,7 @@ export function AdminQuotesPage() {
             <div className="panel small muted">Select a quote to inspect details.</div>
           ) : (
             <div className="panel stack">
-              <div className="row-between">
+              <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
                 <div>
                   <div className="xsmall mono soft">PRICING SNAPSHOT v{detail.quote.pricingVersionNumber}</div>
                   <h2 className="mono">{detail.quote.quoteNumber}</h2>
@@ -227,6 +291,14 @@ export function AdminQuotesPage() {
                     {detail.quote.quantity} · {detail.quote.qualityRequirement}
                   </span>
                 </li>
+                {detail.quote.dimensionsScale && (
+                  <li>
+                    <span className="spec-label">Size / Scale</span>
+                    <span className="spec-value" style={{ fontFamily: 'var(--font-sans)' }}>
+                      {detail.quote.dimensionsScale}
+                    </span>
+                  </li>
+                )}
               </ul>
 
               {detail.quote.modelDescription && (
@@ -240,7 +312,66 @@ export function AdminQuotesPage() {
                 </div>
               )}
 
-              {detail.quote.estimate && (
+              {/* Attached Customer Files */}
+              <div className="stack-sm">
+                <div className="small" style={{ fontWeight: 700 }}>
+                  Attached Private Model Files ({detail.files.length})
+                </div>
+                {detail.files.length === 0 ? (
+                  <p className="xsmall muted">No files uploaded with this request.</p>
+                ) : (
+                  detail.files.map((f) => (
+                    <div key={f.id} className="file-item" data-testid={`admin-file-${f.id}`}>
+                      <div className="stack-sm" style={{ gap: '2px', minWidth: 0 }}>
+                        <span className="mono small" style={{ fontWeight: 600, wordBreak: 'break-all' }}>
+                          {f.originalFilename}
+                        </span>
+                        <span className="xsmall muted">
+                          {formatBytes(f.sizeBytes)} · {f.fileKind}
+                          {f.dimensions ? ` · ${f.dimensions.xMm}×${f.dimensions.yMm}×${f.dimensions.zMm} mm` : ''}
+                          {' · '}Expires {new Date(f.expiresAt).toLocaleDateString('en-CA')}
+                        </span>
+                      </div>
+                      <div className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                        {f.fileExt !== '.step' && f.fileExt !== '.stp' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void handleOpenFilePreview(f)}
+                          >
+                            Preview 3D
+                          </button>
+                        )}
+                        <a
+                          href={`/api/admin/quotes/${detail.quote.id}/files/${f.id}/download`}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          Download
+                        </a>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void handleDeleteFile(f)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Quote Workbench (Stage 3) */}
+              <QuoteWorkbench
+                detail={detail}
+                catalogueProducts={catalogueProducts}
+                printers={printers}
+                onUpdated={async () => {
+                  await Promise.all([loadQuotes(), loadDetail(detail.quote.id)]);
+                }}
+              />
+
+              {detail.quote.estimate && !detail.quote.approvedQuote && (
                 <div className="panel-subtle stack-sm">
                   <div className="row-between small">
                     <strong>Preliminary Estimate (v{detail.quote.pricingVersionNumber})</strong>
@@ -290,12 +421,30 @@ export function AdminQuotesPage() {
               <button
                 id="admin-quote-save-btn"
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-secondary"
                 onClick={handleSave}
                 disabled={saving}
               >
-                {saving ? 'Saving...' : 'Save Changes'}
+                {saving ? 'Saving...' : 'Save Status / Notes'}
               </button>
+
+              {detail.slicerImports.length > 0 && (
+                <div className="stack-sm">
+                  <div className="xsmall muted" style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                    Slicer / OCR Import History
+                  </div>
+                  {detail.slicerImports.map((si) => (
+                    <div key={si.id} className="xsmall muted row-between" style={{ gap: '8px' }}>
+                      <span>
+                        <span className="badge" style={{ marginRight: '6px' }}>{si.sourceType}</span>
+                        {si.filename || 'Manual'}
+                        {si.confidence !== null ? ` (${Math.round(si.confidence)}%)` : ''}
+                      </span>
+                      <span className="mono">{new Date(si.createdAt).toLocaleString('en-CA')}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {detail.events.length > 0 && (
                 <div className="stack-sm">
@@ -303,7 +452,7 @@ export function AdminQuotesPage() {
                     History
                   </div>
                   {detail.events.map((ev) => (
-                    <div key={ev.id} className="xsmall muted row-between">
+                    <div key={ev.id} className="xsmall muted row-between" style={{ gap: '8px' }}>
                       <span>
                         {ev.fromStatus ? `${ev.fromStatus} → ` : ''}
                         <strong>{ev.toStatus}</strong>
@@ -317,6 +466,41 @@ export function AdminQuotesPage() {
           )}
         </div>
       </div>
+
+      {/* 3D Preview Modal for Admin File Inspection */}
+      {previewState && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`3D Preview: ${previewState.filename}`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPreviewState(null);
+          }}
+        >
+          <div className="modal-sheet stack" style={{ maxWidth: '720px' }}>
+            <div className="row-between">
+              <h3 className="mono" style={{ wordBreak: 'break-all' }}>{previewState.filename}</h3>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setPreviewState(null)}
+              >
+                Close
+              </button>
+            </div>
+            {previewState.loading ? (
+              <p className="small muted">Downloading model from private storage...</p>
+            ) : previewState.error ? (
+              <div className="callout callout-danger small">{previewState.error}</div>
+            ) : (
+              <Suspense fallback={<p className="small muted">Loading 3D viewer...</p>}>
+                <ModelPreview3D filename={previewState.filename} bytes={previewState.bytes} />
+              </Suspense>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

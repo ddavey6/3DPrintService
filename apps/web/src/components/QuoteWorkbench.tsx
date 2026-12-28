@@ -1,0 +1,1309 @@
+import { useEffect, useState, type ClipboardEvent, type DragEvent } from 'react';
+import {
+  formatCad,
+  formatDuration,
+  parseSlicerFile,
+  type QuoteCalculationInput,
+  type QuoteCalculationResult,
+  type SpecialOrderItem,
+  type SpecialOrderMode,
+} from '@cv3dp/core';
+import {
+  api,
+  type AdminCatalogueProduct,
+  type AdminPrinterInfo,
+  type AdminQuoteDetail,
+  type InventoryCheckLine,
+  type PrinterCompatibilityResult,
+} from '../api/client.ts';
+import { runScreenshotOcr } from '../utils/screenshot-ocr.ts';
+
+interface EditableFilamentRow {
+  key: number;
+  materialCode: string;
+  colourName: string;
+  productId: string;
+  totalGrams: string;
+  modelGrams: string;
+  supportGrams: string;
+  flushedGrams: string;
+  primeTowerGrams: string;
+  brimGrams: string;
+  showBreakdown: boolean;
+}
+
+interface EditablePlateRow {
+  key: number;
+  name: string;
+  copies: string;
+  quantitiesAlreadyMultiplied: boolean;
+  hours: string;
+  minutes: string;
+  filaments: EditableFilamentRow[];
+}
+
+interface EditableSpecialOrderRow {
+  key: number;
+  label: string;
+  mode: SpecialOrderMode;
+  spoolWeightGrams: string;
+  spoolRetailCostDollars: string;
+  consumedGrams: string;
+  spoolsRequired: string;
+  supplierShippingDollars: string;
+  supplierTaxDollars: string;
+  customSurchargeDollars: string;
+}
+
+interface QuoteWorkbenchProps {
+  detail: AdminQuoteDetail;
+  catalogueProducts: AdminCatalogueProduct[];
+  printers: AdminPrinterInfo[];
+  onUpdated: () => Promise<void>;
+}
+
+function buildInitialState(detail: AdminQuoteDetail): {
+  plates: EditablePlateRow[];
+  cadHours: string;
+  finishingHours: string;
+  isRush: boolean;
+  discountPercent: string;
+  discountFixedDollars: string;
+  specialOrders: EditableSpecialOrderRow[];
+  assignedPrinterId: string;
+} {
+  const existing = detail.quote.reviewedInput;
+  if (existing?.input?.plates?.length) {
+    let flatIdx = 0;
+    const pidList = existing.filamentProductIds ?? [];
+    let keySeq = 1;
+    const plates: EditablePlateRow[] = existing.input.plates.map((p, idx) => {
+      const totalMin = Math.round(p.printTimeMinutes || 0);
+      return {
+        key: keySeq++,
+        name: p.name || `Plate ${idx + 1}`,
+        copies: String(p.copies ?? 1),
+        quantitiesAlreadyMultiplied: Boolean(p.quantitiesAlreadyMultiplied),
+        hours: String(Math.floor(totalMin / 60)),
+        minutes: String(totalMin % 60),
+        filaments: p.filaments.map((f) => {
+          const pid = pidList[flatIdx];
+          flatIdx += 1;
+          return {
+            key: keySeq++,
+            materialCode: f.materialCode,
+            colourName: f.colourName ?? '',
+            productId: pid ? String(pid) : '',
+            totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
+            modelGrams: f.breakdown?.modelGrams ? String(f.breakdown.modelGrams) : '',
+            supportGrams: f.breakdown?.supportGrams ? String(f.breakdown.supportGrams) : '',
+            flushedGrams: f.breakdown?.flushedGrams ? String(f.breakdown.flushedGrams) : '',
+            primeTowerGrams: f.breakdown?.primeTowerGrams ? String(f.breakdown.primeTowerGrams) : '',
+            brimGrams: f.breakdown?.brimGrams ? String(f.breakdown.brimGrams) : '',
+            showBreakdown: false,
+          };
+        }),
+      };
+    });
+
+    const specialOrders: EditableSpecialOrderRow[] = (existing.input.specialOrders ?? []).map(
+      (so, idx) => ({
+        key: 500 + idx,
+        label: so.label ?? 'Special-Order Filament',
+        mode: so.mode,
+        spoolWeightGrams: String(so.spoolWeightGrams ?? 1000),
+        spoolRetailCostDollars: ((so.spoolRetailCostCents ?? 0) / 100).toFixed(2),
+        consumedGrams: String(so.consumedGrams ?? 0),
+        spoolsRequired: String(so.spoolsRequired ?? 1),
+        supplierShippingDollars: ((so.supplierShippingCents ?? 0) / 100).toFixed(2),
+        supplierTaxDollars: ((so.supplierTaxCents ?? 0) / 100).toFixed(2),
+        customSurchargeDollars:
+          so.customSurchargeCents !== undefined ? (so.customSurchargeCents / 100).toFixed(2) : '',
+      }),
+    );
+
+    return {
+      plates,
+      cadHours: existing.input.cadDesignHours ? String(existing.input.cadDesignHours) : '0',
+      finishingHours: existing.input.finishingHours ? String(existing.input.finishingHours) : '0',
+      isRush: Boolean(existing.input.isRush),
+      discountPercent: existing.input.discountPercent ? String(existing.input.discountPercent) : '0',
+      discountFixedDollars: existing.input.discountFixedCents
+        ? (existing.input.discountFixedCents / 100).toFixed(2)
+        : '0',
+      specialOrders,
+      assignedPrinterId: detail.quote.assignedPrinterId
+        ? String(detail.quote.assignedPrinterId)
+        : '',
+    };
+  }
+
+  const totalMin = detail.quote.knownPrintMinutes ?? 0;
+  const primaryMats =
+    detail.quote.materials.length > 0
+      ? detail.quote.materials
+      : [{ materialCode: 'PLA_BASIC', colourName: '' }];
+
+  return {
+    plates: [
+      {
+        key: 1,
+        name: 'Plate 1',
+        copies: String(detail.quote.quantity || 1),
+        quantitiesAlreadyMultiplied: false,
+        hours: totalMin > 0 ? String(Math.floor(totalMin / 60)) : '',
+        minutes: totalMin > 0 ? String(totalMin % 60) : '',
+        filaments: primaryMats.map((m, idx) => ({
+          key: 10 + idx,
+          materialCode: m.materialCode,
+          colourName: m.colourName ?? '',
+          productId: m.productId ? String(m.productId) : '',
+          totalGrams: idx === 0 && detail.quote.knownGrams ? String(detail.quote.knownGrams) : '',
+          modelGrams: '',
+          supportGrams: '',
+          flushedGrams: '',
+          primeTowerGrams: '',
+          brimGrams: '',
+          showBreakdown: false,
+        })),
+      },
+    ],
+    cadHours: '0',
+    finishingHours: '0',
+    isRush: detail.quote.isRush,
+    discountPercent: '0',
+    discountFixedDollars: '0',
+    specialOrders: [],
+    assignedPrinterId: detail.quote.assignedPrinterId ? String(detail.quote.assignedPrinterId) : '',
+  };
+}
+
+function dollarsToCents(val: string): number {
+  const n = Number(val.trim());
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 100);
+}
+
+export function QuoteWorkbench({
+  detail,
+  catalogueProducts,
+  printers,
+  onUpdated,
+}: QuoteWorkbenchProps) {
+  const materials = detail.quote.pricingSnapshot.materials;
+  const [nextKey, setNextKey] = useState(1000);
+  const [plates, setPlates] = useState<EditablePlateRow[]>(() => buildInitialState(detail).plates);
+  const [cadHours, setCadHours] = useState(() => buildInitialState(detail).cadHours);
+  const [finishingHours, setFinishingHours] = useState(() => buildInitialState(detail).finishingHours);
+  const [isRush, setIsRush] = useState(() => buildInitialState(detail).isRush);
+  const [discountPercent, setDiscountPercent] = useState(() => buildInitialState(detail).discountPercent);
+  const [discountFixedDollars, setDiscountFixedDollars] = useState(
+    () => buildInitialState(detail).discountFixedDollars,
+  );
+  const [specialOrders, setSpecialOrders] = useState<EditableSpecialOrderRow[]>(
+    () => buildInitialState(detail).specialOrders,
+  );
+  const [assignedPrinterId, setAssignedPrinterId] = useState(
+    () => buildInitialState(detail).assignedPrinterId,
+  );
+
+  // Import state
+  const [slicerNotice, setSlicerNotice] = useState<{
+    tone: 'ok' | 'warn' | 'danger';
+    message: string;
+    warnings?: string[];
+  } | null>(null);
+  const [pendingImportMeta, setPendingImportMeta] = useState<{
+    sourceType: 'sliced_3mf' | 'unsliced_3mf' | 'gcode' | 'screenshot_ocr' | 'manual';
+    filename?: string;
+    confidence?: number | null;
+    extractedSummary?: Record<string, unknown>;
+    warnings?: string[];
+  } | null>(null);
+
+  // OCR state
+  const [invertMode, setInvertMode] = useState<'auto' | 'invert' | 'keep'>('auto');
+  const [ocrProgress, setOcrProgress] = useState<{ label: string; value: number } | null>(null);
+  const [ocrPreviewUrl, setOcrPreviewUrl] = useState<string | null>(null);
+  const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
+  const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
+
+  // Calculation & approval state
+  const [calcResult, setCalcResult] = useState<QuoteCalculationResult | null>(
+    detail.quote.approvedQuote ?? detail.quote.estimate,
+  );
+  const [inventoryChecks, setInventoryChecks] = useState<InventoryCheckLine[]>([]);
+  const [printerCompat, setPrinterCompat] = useState<PrinterCompatibilityResult[]>([]);
+  const [recalculating, setRecalculating] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [expiryDays, setExpiryDays] = useState('14');
+  const [publicNote, setPublicNote] = useState(detail.quote.approvedQuote?.publicNote ?? '');
+  const [allowOverride, setAllowOverride] = useState(false);
+  const [wbError, setWbError] = useState<string | null>(null);
+  const [wbMessage, setWbMessage] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  // Re-initialize only when switching to a different quote ID
+  useEffect(() => {
+    const init = buildInitialState(detail);
+    setPlates(init.plates);
+    setCadHours(init.cadHours);
+    setFinishingHours(init.finishingHours);
+    setIsRush(init.isRush);
+    setDiscountPercent(init.discountPercent);
+    setDiscountFixedDollars(init.discountFixedDollars);
+    setSpecialOrders(init.specialOrders);
+    setAssignedPrinterId(init.assignedPrinterId);
+    setCalcResult(detail.quote.approvedQuote ?? detail.quote.estimate);
+    setPublicNote(detail.quote.approvedQuote?.publicNote ?? '');
+    setInventoryChecks([]);
+    setPrinterCompat([]);
+    setSlicerNotice(null);
+    setPendingImportMeta(null);
+    setOcrPreviewUrl(null);
+    setOcrConfidence(null);
+    setOcrRawText(null);
+    setOcrWarnings([]);
+    setWbError(null);
+    setWbMessage(null);
+    setAllowOverride(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail.quote.id]);
+
+  const allocKey = () => {
+    const k = nextKey;
+    setNextKey((n) => n + 1);
+    return k;
+  };
+
+  const handleSlicerFile = async (file: File) => {
+    setWbError(null);
+    setSlicerNotice(null);
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const parsed = parseSlicerFile(file.name, bytes);
+
+      if (parsed.hasSlicingStats && parsed.plates.length > 0) {
+        let seq = nextKey;
+        const mappedPlates: EditablePlateRow[] = parsed.plates.map((p, idx) => {
+          const mins = Math.round(p.printTimeMinutes);
+          return {
+            key: seq++,
+            name: p.name || `Plate ${idx + 1}`,
+            copies: '1',
+            quantitiesAlreadyMultiplied: true,
+            hours: String(Math.floor(mins / 60)),
+            minutes: String(mins % 60),
+            filaments: p.filaments.map((f) => ({
+              key: seq++,
+              materialCode: f.materialCode,
+              colourName: f.colourName ?? '',
+              productId: '',
+              totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
+              modelGrams: '',
+              supportGrams: '',
+              flushedGrams: '',
+              primeTowerGrams: '',
+              brimGrams: '',
+              showBreakdown: false,
+            })),
+          };
+        });
+        setNextKey(seq);
+        setPlates(mappedPlates);
+        setPendingImportMeta({
+          sourceType: parsed.fileFormat === 'gcode' ? 'gcode' : 'sliced_3mf',
+          filename: file.name,
+          extractedSummary: {
+            plateCount: parsed.plates.length,
+            printerModel: parsed.metadata.printerModel,
+            printSettingsId: parsed.metadata.printSettingsId,
+          },
+          warnings: parsed.warnings,
+        });
+        setSlicerNotice({
+          tone: parsed.warnings.length > 0 ? 'warn' : 'ok',
+          message: parsed.message,
+          warnings: parsed.warnings,
+        });
+      } else {
+        setPendingImportMeta({
+          sourceType: parsed.fileFormat === 'bambu_unsliced_3mf' ? 'unsliced_3mf' : 'manual',
+          filename: file.name,
+          extractedSummary: {
+            printerModel: parsed.metadata.printerModel,
+            printSettingsId: parsed.metadata.printSettingsId,
+            faceCount: parsed.metadata.faceCount,
+          },
+          warnings: parsed.warnings,
+        });
+        setSlicerNotice({
+          tone: 'warn',
+          message: parsed.message,
+          warnings: parsed.warnings,
+        });
+      }
+    } catch (err) {
+      setSlicerNotice({
+        tone: 'danger',
+        message: err instanceof Error ? err.message : 'Unable to parse slicer file.',
+      });
+    }
+  };
+
+  const handleOcrBlob = async (blob: Blob, labelName = 'screenshot.png') => {
+    setWbError(null);
+    setOcrWarnings([]);
+    setOcrProgress({ label: 'Starting OCR...', value: 0.05 });
+    try {
+      const { parsed, preprocessed } = await runScreenshotOcr(blob, {
+        invertMode: invertMode === 'auto' ? 'auto' : invertMode === 'invert',
+        onProgress: (label, value) => setOcrProgress({ label, value }),
+      });
+      setOcrPreviewUrl(preprocessed.previewDataUrl);
+      setOcrConfidence(parsed.confidence);
+      setOcrRawText(parsed.rawText);
+      setOcrWarnings(parsed.warnings);
+
+      if (parsed.plates.length > 0) {
+        let seq = nextKey;
+        const mapped: EditablePlateRow[] = parsed.plates.map((p, idx) => {
+          const mins = Math.round(p.printTimeMinutes);
+          return {
+            key: seq++,
+            name: p.name || `Plate ${idx + 1}`,
+            copies: '1',
+            quantitiesAlreadyMultiplied: true,
+            hours: mins > 0 ? String(Math.floor(mins / 60)) : '',
+            minutes: mins > 0 ? String(mins % 60) : '',
+            filaments: p.filaments.map((f) => ({
+              key: seq++,
+              materialCode: f.materialCode,
+              colourName: f.colourName ?? '',
+              productId: '',
+              totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
+              modelGrams: parsed.breakdown.modelGrams ? String(parsed.breakdown.modelGrams) : '',
+              supportGrams: parsed.breakdown.supportGrams ? String(parsed.breakdown.supportGrams) : '',
+              flushedGrams: parsed.breakdown.flushedGrams ? String(parsed.breakdown.flushedGrams) : '',
+              primeTowerGrams: parsed.breakdown.primeTowerGrams ? String(parsed.breakdown.primeTowerGrams) : '',
+              brimGrams: parsed.breakdown.brimGrams ? String(parsed.breakdown.brimGrams) : '',
+              showBreakdown: false,
+            })),
+          };
+        });
+        setNextKey(seq);
+        setPlates(mapped);
+      }
+
+      setPendingImportMeta({
+        sourceType: 'screenshot_ocr',
+        filename: labelName,
+        confidence: parsed.confidence,
+        extractedSummary: {
+          totalGrams: parsed.totalGrams,
+          totalPrintMinutes: parsed.totalPrintMinutes,
+          detectedDarkMode: preprocessed.detectedDarkMode,
+          inverted: preprocessed.inverted,
+        },
+        warnings: parsed.warnings,
+      });
+    } catch (err) {
+      setWbError(err instanceof Error ? err.message : 'Screenshot OCR failed.');
+    } finally {
+      setOcrProgress(null);
+    }
+  };
+
+  const handleOcrPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgItem = items.find((it) => it.type.startsWith('image/'));
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file) {
+        e.preventDefault();
+        void handleOcrBlob(file, file.name || 'pasted-screenshot.png');
+      }
+    }
+  };
+
+  const handleOcrDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      void handleOcrBlob(file, file.name);
+    }
+  };
+
+  const buildCalculationPayload = (): {
+    input: QuoteCalculationInput;
+    filamentProductIds: Array<number | null>;
+  } => {
+    const filamentProductIds: Array<number | null> = [];
+    const mappedPlates = plates.map((p) => ({
+      name: p.name.trim() || 'Plate',
+      copies: Math.max(1, Math.floor(Number(p.copies) || 1)),
+      quantitiesAlreadyMultiplied: p.quantitiesAlreadyMultiplied,
+      printTimeMinutes:
+        Math.max(0, Number(p.hours) || 0) * 60 + Math.max(0, Number(p.minutes) || 0),
+      filaments: p.filaments.map((f) => {
+        filamentProductIds.push(f.productId ? Number(f.productId) : null);
+        const total = f.totalGrams.trim() ? Number(f.totalGrams) : undefined;
+        const hasBreakdown =
+          f.modelGrams || f.supportGrams || f.flushedGrams || f.primeTowerGrams || f.brimGrams;
+        return {
+          materialCode: f.materialCode,
+          colourName: f.colourName.trim() || undefined,
+          ...(total !== undefined && Number.isFinite(total) ? { totalGrams: total } : {}),
+          ...(hasBreakdown
+            ? {
+                breakdown: {
+                  modelGrams: Number(f.modelGrams) || 0,
+                  supportGrams: Number(f.supportGrams) || 0,
+                  supportInterfaceGrams: 0,
+                  flushedGrams: Number(f.flushedGrams) || 0,
+                  primeTowerGrams: Number(f.primeTowerGrams) || 0,
+                  brimGrams: Number(f.brimGrams) || 0,
+                  otherGrams: 0,
+                },
+              }
+            : {}),
+        };
+      }),
+    }));
+
+    const mappedSpecialOrders: SpecialOrderItem[] = specialOrders.map((so) => ({
+      label: so.label.trim() || 'Special-Order Filament',
+      mode: so.mode,
+      spoolWeightGrams: Math.max(1, Number(so.spoolWeightGrams) || 1000),
+      spoolRetailCostCents: dollarsToCents(so.spoolRetailCostDollars),
+      consumedGrams: Math.max(0, Number(so.consumedGrams) || 0),
+      spoolsRequired: Math.max(1, Math.floor(Number(so.spoolsRequired) || 1)),
+      supplierShippingCents: dollarsToCents(so.supplierShippingDollars),
+      supplierTaxCents: dollarsToCents(so.supplierTaxDollars),
+      ...(so.customSurchargeDollars.trim()
+        ? { customSurchargeCents: dollarsToCents(so.customSurchargeDollars) }
+        : {}),
+    }));
+
+    return {
+      input: {
+        plates: mappedPlates,
+        cadDesignHours: Math.max(0, Number(cadHours) || 0),
+        finishingHours: Math.max(0, Number(finishingHours) || 0),
+        isRush,
+        specialOrders: mappedSpecialOrders,
+        discountPercent: Math.min(100, Math.max(0, Number(discountPercent) || 0)),
+        discountFixedCents: dollarsToCents(discountFixedDollars),
+        stockStatus: mappedSpecialOrders.length > 0 ? 'special_order' : 'in_stock',
+        classification: 'reviewed_quote',
+      },
+      filamentProductIds,
+    };
+  };
+
+  const handleRecalculate = async () => {
+    setRecalculating(true);
+    setWbError(null);
+    setWbMessage(null);
+    try {
+      const { input, filamentProductIds } = buildCalculationPayload();
+      const res = await api.recalculateQuote(detail.quote.id, {
+        input,
+        assignedPrinterId: assignedPrinterId ? Number(assignedPrinterId) : null,
+        saveAsPrepared: true,
+        filamentProductIds,
+        ...(pendingImportMeta ? { slicerImport: pendingImportMeta } : {}),
+      });
+      setCalcResult(res.result);
+      setInventoryChecks(res.inventoryChecks);
+      setPrinterCompat(res.printerCompatibility);
+      setPendingImportMeta(null);
+      setWbMessage(`Recalculated using locked pricing v${res.pricingVersionNumber} (${res.statusLabel}).`);
+      await onUpdated();
+    } catch (err) {
+      setWbError(err instanceof Error ? err.message : 'Unable to recalculate quote.');
+    } finally {
+      setRecalculating(false);
+    }
+  };
+
+  const handleApprove = async () => {
+    setApproving(true);
+    setWbError(null);
+    setWbMessage(null);
+    try {
+      const { input, filamentProductIds } = buildCalculationPayload();
+      const res = await api.approveQuote(detail.quote.id, {
+        input,
+        assignedPrinterId: assignedPrinterId ? Number(assignedPrinterId) : null,
+        filamentProductIds,
+        expiryDays: Math.min(60, Math.max(1, Math.floor(Number(expiryDays) || 14))),
+        publicNote: publicNote.trim(),
+        allowProcurementExceedsTotal: allowOverride,
+      });
+      setCalcResult(res.approvedQuote);
+      setWbMessage(`Quote approved & ready for customer acceptance (expires ${new Date(res.quoteExpiresAt).toLocaleDateString('en-CA')}).`);
+      await onUpdated();
+    } catch (err) {
+      setWbError(err instanceof Error ? err.message : 'Unable to approve quote.');
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const addSpecialOrderFromShortfall = (check: InventoryCheckLine) => {
+    const key = allocKey();
+    const retailStr =
+      check.retailPriceCadCents !== null ? (check.retailPriceCadCents / 100).toFixed(2) : '24.99';
+    setSpecialOrders((prev) => [
+      ...prev,
+      {
+        key,
+        label: check.matchedProductName || `${check.materialCode} ${check.colourName ?? ''}`.trim(),
+        mode: 'unused_spool_formula',
+        spoolWeightGrams: String(check.nominalWeightG || 1000),
+        spoolRetailCostDollars: retailStr,
+        consumedGrams: String(check.estimatedGrams),
+        spoolsRequired: String(Math.max(1, check.suggestedSpoolsToOrder || 1)),
+        supplierShippingDollars: '0.00',
+        supplierTaxDollars: '0.00',
+        customSurchargeDollars: '',
+      },
+    ]);
+  };
+
+  const updatePlate = (plateKey: number, patch: Partial<EditablePlateRow>) => {
+    setPlates((prev) => prev.map((p) => (p.key === plateKey ? { ...p, ...patch } : p)));
+  };
+
+  const updateFilament = (
+    plateKey: number,
+    filKey: number,
+    patch: Partial<EditableFilamentRow>,
+  ) => {
+    setPlates((prev) =>
+      prev.map((p) =>
+        p.key === plateKey
+          ? {
+              ...p,
+              filaments: p.filaments.map((f) => (f.key === filKey ? { ...f, ...patch } : f)),
+            }
+          : p,
+      ),
+    );
+  };
+
+  const trackingUrl = detail.quote.customerTrackingPath
+    ? `${window.location.origin}${detail.quote.customerTrackingPath}`
+    : null;
+  const hasProcurementWarn = calcResult?.warnings.some((w) => w.code === 'PROCUREMENT_EXCEEDS_TOTAL');
+
+  return (
+    <div className="workbench-section stack">
+      <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+        <div>
+          <h3>Slicing &amp; Quote Workbench</h3>
+          <p className="xsmall muted">
+            Order of preference: 1) Sliced <code>.gcode.3mf</code> / <code>.gcode</code>, 2) Bambu screenshot OCR, 3) Manual entry.
+          </p>
+        </div>
+        <span className="badge mono">Locked v{detail.quote.pricingVersionNumber}</span>
+      </div>
+
+      {/* 1. Sliced 3MF / G-code drop */}
+      <div className="workbench-plate stack-sm">
+        <div className="small" style={{ fontWeight: 700 }}>
+          1. Import Sliced .gcode.3mf / .3mf / .gcode (Exact)
+        </div>
+        <div className="row" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <input
+            id="wb-slicer-file"
+            type="file"
+            accept=".3mf,.gcode"
+            className="input"
+            style={{ flex: 1, minWidth: '200px', padding: '8px' }}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleSlicerFile(f);
+              e.target.value = '';
+            }}
+          />
+        </div>
+        {slicerNotice && (
+          <div
+            id="wb-slicer-notice"
+            className={`callout small ${
+              slicerNotice.tone === 'ok'
+                ? 'callout-ok'
+                : slicerNotice.tone === 'danger'
+                  ? 'callout-danger'
+                  : 'callout-warn'
+            }`}
+          >
+            <div>{slicerNotice.message}</div>
+            {slicerNotice.warnings && slicerNotice.warnings.length > 0 && (
+              <ul style={{ margin: '6px 0 0 18px' }}>
+                {slicerNotice.warnings.map((w, i) => (
+                  <li key={i} className="xsmall">{w}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 2. Screenshot OCR Paste / Upload */}
+      <div className="workbench-plate stack-sm">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <div className="small" style={{ fontWeight: 700 }}>
+            2. Paste or Upload Bambu Studio Screenshot (Free Local OCR)
+          </div>
+          <select
+            aria-label="Dark-mode inversion setting"
+            className="select"
+            style={{ width: 'auto', minHeight: '34px', padding: '4px 10px', fontSize: '0.82rem' }}
+            value={invertMode}
+            onChange={(e) => setInvertMode(e.target.value as 'auto' | 'invert' | 'keep')}
+          >
+            <option value="auto">Auto-invert dark mode</option>
+            <option value="invert">Force invert</option>
+            <option value="keep">Keep original</option>
+          </select>
+        </div>
+
+        <div
+          className="ocr-paste-zone stack-sm"
+          tabIndex={0}
+          onPaste={handleOcrPaste}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={handleOcrDrop}
+        >
+          <p className="small muted">
+            Click here &amp; press <strong>Ctrl+V / Cmd+V</strong>, drag an image, or upload from iPhone.
+          </p>
+          <div>
+            <label htmlFor="wb-ocr-file" className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+              Choose Screenshot
+            </label>
+            <input
+              id="wb-ocr-file"
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleOcrBlob(f, f.name);
+                e.target.value = '';
+              }}
+            />
+          </div>
+        </div>
+
+        {ocrProgress && (
+          <div className="stack-sm">
+            <div className="xsmall muted">{ocrProgress.label}</div>
+            <div className="progress-track">
+              <div className="progress-fill" style={{ width: `${Math.round(ocrProgress.value * 100)}%` }} />
+            </div>
+          </div>
+        )}
+
+        {(ocrPreviewUrl || ocrWarnings.length > 0) && (
+          <div className="stack-sm">
+            {ocrConfidence !== null && (
+              <span className={`badge ${ocrConfidence >= 75 ? 'badge-ok' : 'badge-warn'}`} style={{ alignSelf: 'flex-start' }}>
+                OCR Confidence: {Math.round(ocrConfidence)}%
+              </span>
+            )}
+            {ocrPreviewUrl && <img src={ocrPreviewUrl} alt="Preprocessed screenshot for OCR" className="ocr-preview-img" />}
+            {ocrWarnings.map((w, i) => (
+              <div key={i} className="callout callout-warn xsmall">{w}</div>
+            ))}
+            {ocrRawText && (
+              <details className="xsmall">
+                <summary style={{ cursor: 'pointer' }}>Inspect raw OCR text</summary>
+                <pre className="panel-subtle mono" style={{ whiteSpace: 'pre-wrap', marginTop: '6px' }}>{ocrRawText}</pre>
+              </details>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* 3. Editable Plates & Filaments */}
+      <div className="stack-sm">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <div className="small" style={{ fontWeight: 700 }}>3. Review &amp; Edit Plates / Filaments</div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              const pk = allocKey();
+              const fk = pk + 1;
+              setNextKey((n) => n + 2);
+              setPlates((prev) => [
+                ...prev,
+                {
+                  key: pk,
+                  name: `Plate ${prev.length + 1}`,
+                  copies: '1',
+                  quantitiesAlreadyMultiplied: true,
+                  hours: '',
+                  minutes: '',
+                  filaments: [
+                    {
+                      key: fk,
+                      materialCode: materials[0]?.code ?? 'PLA_BASIC',
+                      colourName: '',
+                      productId: '',
+                      totalGrams: '',
+                      modelGrams: '',
+                      supportGrams: '',
+                      flushedGrams: '',
+                      primeTowerGrams: '',
+                      brimGrams: '',
+                      showBreakdown: false,
+                    },
+                  ],
+                },
+              ]);
+            }}
+          >
+            + Add Plate
+          </button>
+        </div>
+
+        {plates.map((plate, pIdx) => (
+          <div key={plate.key} className="workbench-plate stack-sm">
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+              <input
+                aria-label="Plate name"
+                className="input"
+                style={{ maxWidth: '180px' }}
+                value={plate.name}
+                onChange={(e) => updatePlate(plate.key, { name: e.target.value })}
+              />
+              {plates.length > 1 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setPlates((prev) => prev.filter((p) => p.key !== plate.key))}
+                >
+                  Remove Plate
+                </button>
+              )}
+            </div>
+
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor={`wb-h-${plate.key}`}>Print Hours</label>
+                <input
+                  id={`wb-h-${plate.key}`}
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={plate.hours}
+                  onChange={(e) => updatePlate(plate.key, { hours: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`wb-m-${plate.key}`}>Minutes</label>
+                <input
+                  id={`wb-m-${plate.key}`}
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  max="59"
+                  step="1"
+                  value={plate.minutes}
+                  onChange={(e) => updatePlate(plate.key, { minutes: e.target.value })}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor={`wb-c-${plate.key}`}>Copies</label>
+                <input
+                  id={`wb-c-${plate.key}`}
+                  className="input mono"
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={plate.copies}
+                  onChange={(e) => updatePlate(plate.key, { copies: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
+              <input
+                type="checkbox"
+                checked={plate.quantitiesAlreadyMultiplied}
+                onChange={(e) =>
+                  updatePlate(plate.key, { quantitiesAlreadyMultiplied: e.target.checked })
+                }
+              />
+              <span className="xsmall muted">
+                Slicer grams &amp; time already include all copies on this plate (prevents double-counting)
+              </span>
+            </label>
+
+            {plate.filaments.map((fil, fIdx) => (
+              <div key={fil.key} className="panel-subtle stack-sm">
+                <div className="grid-2">
+                  <div className="field">
+                    <label htmlFor={`wb-mat-${fil.key}`}>Material (Plate {pIdx + 1} · #{fIdx + 1})</label>
+                    <select
+                      id={`wb-mat-${fil.key}`}
+                      className="select"
+                      value={fil.materialCode}
+                      onChange={(e) =>
+                        updateFilament(plate.key, fil.key, { materialCode: e.target.value, productId: '' })
+                      }
+                    >
+                      {materials.map((m) => (
+                        <option key={m.code} value={m.code}>
+                          {m.name} ({formatCad(m.ratePer100gCents)}/100g)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`wb-g-${fil.key}`}>Total Grams (incl. purge/support)</label>
+                    <input
+                      id={`wb-g-${fil.key}`}
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      value={fil.totalGrams}
+                      onChange={(e) => updateFilament(plate.key, fil.key, { totalGrams: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="grid-2">
+                  <div className="field">
+                    <label htmlFor={`wb-col-${fil.key}`}>Colour Label</label>
+                    <input
+                      id={`wb-col-${fil.key}`}
+                      className="input"
+                      placeholder="e.g. Black"
+                      value={fil.colourName}
+                      onChange={(e) => updateFilament(plate.key, fil.key, { colourName: e.target.value })}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`wb-pid-${fil.key}`}>Link Catalogue Product (stock check)</label>
+                    <select
+                      id={`wb-pid-${fil.key}`}
+                      className="select"
+                      value={fil.productId}
+                      onChange={(e) => {
+                        const pid = e.target.value;
+                        const found = catalogueProducts.find((cp) => String(cp.id) === pid);
+                        updateFilament(plate.key, fil.key, {
+                          productId: pid,
+                          ...(found ? { colourName: `${found.manufacturer} ${found.colourName}` } : {}),
+                        });
+                      }}
+                    >
+                      <option value="">Auto-match by material / colour</option>
+                      {catalogueProducts
+                        .filter((cp) => cp.materialCode === fil.materialCode)
+                        .slice(0, 80)
+                        .map((cp) => (
+                          <option key={cp.id} value={cp.id}>
+                            {cp.manufacturer} {cp.colourName} ({cp.availableGrams}g avail)
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() =>
+                      updateFilament(plate.key, fil.key, { showBreakdown: !fil.showBreakdown })
+                    }
+                  >
+                    {fil.showBreakdown ? 'Hide Breakdown' : 'Optional Breakdown (Model/Support/Flush)'}
+                  </button>
+                  {plate.filaments.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() =>
+                        updatePlate(plate.key, {
+                          filaments: plate.filaments.filter((x) => x.key !== fil.key),
+                        })
+                      }
+                    >
+                      Remove Filament
+                    </button>
+                  )}
+                </div>
+
+                {fil.showBreakdown && (
+                  <div className="grid-3">
+                    <div className="field">
+                      <label>Model (g)</label>
+                      <input className="input mono" type="number" step="0.1" value={fil.modelGrams} onChange={(e) => updateFilament(plate.key, fil.key, { modelGrams: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label>Support (g)</label>
+                      <input className="input mono" type="number" step="0.1" value={fil.supportGrams} onChange={(e) => updateFilament(plate.key, fil.key, { supportGrams: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label>Flushed (g)</label>
+                      <input className="input mono" type="number" step="0.1" value={fil.flushedGrams} onChange={(e) => updateFilament(plate.key, fil.key, { flushedGrams: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label>Prime Tower (g)</label>
+                      <input className="input mono" type="number" step="0.1" value={fil.primeTowerGrams} onChange={(e) => updateFilament(plate.key, fil.key, { primeTowerGrams: e.target.value })} />
+                    </div>
+                    <div className="field">
+                      <label>Brim (g)</label>
+                      <input className="input mono" type="number" step="0.1" value={fil.brimGrams} onChange={(e) => updateFilament(plate.key, fil.key, { brimGrams: e.target.value })} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() =>
+                  updatePlate(plate.key, {
+                    filaments: [
+                      ...plate.filaments,
+                      {
+                        key: allocKey(),
+                        materialCode: materials[0]?.code ?? 'PLA_BASIC',
+                        colourName: '',
+                        productId: '',
+                        totalGrams: '',
+                        modelGrams: '',
+                        supportGrams: '',
+                        flushedGrams: '',
+                        primeTowerGrams: '',
+                        brimGrams: '',
+                        showBreakdown: false,
+                      },
+                    ],
+                  })
+                }
+              >
+                + Add Filament to Plate
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Add-ons & Printer Assignment */}
+      <div className="workbench-plate stack-sm">
+        <div className="grid-3">
+          <div className="field">
+            <label htmlFor="wb-cad">CAD Design (hrs)</label>
+            <input id="wb-cad" className="input mono" type="number" min="0" step="0.25" value={cadHours} onChange={(e) => setCadHours(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="wb-fin">Finishing (hrs)</label>
+            <input id="wb-fin" className="input mono" type="number" min="0" step="0.25" value={finishingHours} onChange={(e) => setFinishingHours(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="wb-printer">Assigned Printer</label>
+            <select id="wb-printer" className="select" value={assignedPrinterId} onChange={(e) => setAssignedPrinterId(e.target.value)}>
+              <option value="">Unassigned</option>
+              {printers.map((pr) => (
+                <option key={pr.id} value={pr.id}>{pr.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="grid-3">
+          <div className="field">
+            <label htmlFor="wb-disc-pct">Discount (%)</label>
+            <input id="wb-disc-pct" className="input mono" type="number" min="0" max="100" step="1" value={discountPercent} onChange={(e) => setDiscountPercent(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="wb-disc-cad">Discount ($ CAD)</label>
+            <input id="wb-disc-cad" className="input mono" type="number" min="0" step="0.01" value={discountFixedDollars} onChange={(e) => setDiscountFixedDollars(e.target.value)} />
+          </div>
+          <label className="checkbox-row" style={{ alignSelf: 'end', minHeight: '42px', padding: 0 }}>
+            <input id="wb-rush" type="checkbox" checked={isRush} onChange={(e) => setIsRush(e.target.checked)} />
+            <span className="small">Rush (+{detail.quote.pricingSnapshot.rushSurchargePercent}%)</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Special-Order Filament Procurement */}
+      <div className="workbench-plate stack-sm">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <div className="small" style={{ fontWeight: 700 }}>Special-Order Filament Procurement</div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() =>
+              setSpecialOrders((prev) => [
+                ...prev,
+                {
+                  key: allocKey(),
+                  label: 'Special-Order Spool',
+                  mode: 'unused_spool_formula',
+                  spoolWeightGrams: '1000',
+                  spoolRetailCostDollars: '22.99',
+                  consumedGrams: '100',
+                  spoolsRequired: '1',
+                  supplierShippingDollars: '0.00',
+                  supplierTaxDollars: '0.00',
+                  customSurchargeDollars: '',
+                },
+              ])
+            }
+          >
+            + Add Special-Order Row
+          </button>
+        </div>
+
+        {specialOrders.length === 0 ? (
+          <p className="xsmall muted">None added. Click &ldquo;Recalculate &amp; Check Stock&rdquo; to detect shortfalls automatically.</p>
+        ) : (
+          specialOrders.map((so) => (
+            <div key={so.key} className="panel-subtle stack-sm">
+              <div className="row-between" style={{ gap: '8px' }}>
+                <input
+                  className="input"
+                  value={so.label}
+                  onChange={(e) =>
+                    setSpecialOrders((prev) =>
+                      prev.map((x) => (x.key === so.key ? { ...x, label: e.target.value } : x)),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setSpecialOrders((prev) => prev.filter((x) => x.key !== so.key))}
+                >
+                  Remove
+                </button>
+              </div>
+              <div className="grid-3">
+                <div className="field">
+                  <label>Policy Mode</label>
+                  <select
+                    className="select"
+                    value={so.mode}
+                    onChange={(e) =>
+                      setSpecialOrders((prev) =>
+                        prev.map((x) =>
+                          x.key === so.key ? { ...x, mode: e.target.value as SpecialOrderMode } : x,
+                        ),
+                      )
+                    }
+                  >
+                    <option value="unused_spool_formula">Unused Spool Formula</option>
+                    <option value="reduced_custom">Reduced Custom</option>
+                    <option value="flat_fee">Flat Fee</option>
+                    <option value="waived">Waived (will stock)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Spool Cost ($ CAD)</label>
+                  <input className="input mono" type="number" step="0.01" value={so.spoolRetailCostDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, spoolRetailCostDollars: e.target.value } : x)))} />
+                </div>
+                <div className="field">
+                  <label>Consumed (g)</label>
+                  <input className="input mono" type="number" step="0.1" value={so.consumedGrams} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, consumedGrams: e.target.value } : x)))} />
+                </div>
+                <div className="field">
+                  <label>Spools Qty</label>
+                  <input className="input mono" type="number" min="1" step="1" value={so.spoolsRequired} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, spoolsRequired: e.target.value } : x)))} />
+                </div>
+                <div className="field">
+                  <label>Shipping ($)</label>
+                  <input className="input mono" type="number" step="0.01" value={so.supplierShippingDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, supplierShippingDollars: e.target.value } : x)))} />
+                </div>
+                <div className="field">
+                  <label>Supplier Tax ($)</label>
+                  <input className="input mono" type="number" step="0.01" value={so.supplierTaxDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, supplierTaxDollars: e.target.value } : x)))} />
+                </div>
+              </div>
+              {(so.mode === 'flat_fee' || so.mode === 'reduced_custom') && (
+                <div className="field" style={{ maxWidth: '220px' }}>
+                  <label>Custom Surcharge ($ CAD)</label>
+                  <input className="input mono" type="number" step="0.01" value={so.customSurchargeDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, customSurchargeDollars: e.target.value } : x)))} />
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Live Inventory & Printer Checks */}
+      {(inventoryChecks.length > 0 || printerCompat.length > 0) && (
+        <div className="workbench-plate stack-sm" id="wb-stock-checks">
+          <div className="small" style={{ fontWeight: 700 }}>Live Inventory &amp; Printer Compatibility</div>
+          {inventoryChecks.map((ck, i) => (
+            <div key={i} className="row-between xsmall" style={{ flexWrap: 'wrap', gap: '8px' }}>
+              <span>
+                <strong>{ck.plateName}</strong> · {ck.materialCode.replace(/_/g, ' ')}
+                {ck.colourName ? ` (${ck.colourName})` : ''}: need <span className="mono">{ck.requiredGrams}g</span> (incl. reserve), avail{' '}
+                <span className="mono">{ck.availableGrams}g</span>
+              </span>
+              <div className="row" style={{ gap: '6px' }}>
+                <span className={`badge ${ck.status === 'in_stock' ? 'badge-ok' : ck.status === 'special_order' ? 'badge-danger' : 'badge-warn'}`}>
+                  {ck.status === 'in_stock' ? 'In Stock' : ck.status === 'special_order' ? 'Special Order' : 'Insufficient'}
+                </span>
+                {ck.shortfallGrams > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => addSpecialOrderFromShortfall(ck)}
+                  >
+                    + Add Special Order
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+          {printerCompat.length > 0 && (
+            <div className="row" style={{ flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+              {printerCompat.map((pc) => (
+                <span key={pc.id} className={`badge ${pc.compatible ? 'badge-ok' : 'badge-warn'}`} title={pc.reasons.join(' ')}>
+                  {pc.name}: {pc.compatible ? 'Compatible' : 'Check Limits'}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Action: Recalculate */}
+      <button
+        id="wb-recalc-btn"
+        type="button"
+        className="btn btn-secondary"
+        onClick={() => void handleRecalculate()}
+        disabled={recalculating}
+      >
+        {recalculating ? 'Recalculating...' : 'Recalculate & Check Stock'}
+      </button>
+
+      {/* Calculated Summary */}
+      {calcResult && (
+        <div className="workbench-plate stack-sm" id="wb-summary-card">
+          <div className="row-between">
+            <strong className="small">Calculated Quote Summary (v{detail.quote.pricingVersionNumber})</strong>
+            <span className="badge badge-accent">{calcResult.totalFilamentGrams} g · {formatDuration(calcResult.totalPrintMinutes)}</span>
+          </div>
+
+          <div className="summary-lines" style={{ margin: '4px 0' }}>
+            <div className="summary-line"><span>Material</span><span className="mono">{formatCad(calcResult.materialTotalCents)}</span></div>
+            <div className="summary-line"><span>Machine time</span><span className="mono">{formatCad(calcResult.machineTotalCents)}</span></div>
+            {calcResult.minimumOrderAdjustmentCents > 0 && (
+              <div className="summary-line"><span>Minimum order adjustment</span><span className="mono">{formatCad(calcResult.minimumOrderAdjustmentCents)}</span></div>
+            )}
+            {calcResult.cadDesignCents > 0 && (
+              <div className="summary-line"><span>Custom CAD design</span><span className="mono">{formatCad(calcResult.cadDesignCents)}</span></div>
+            )}
+            {calcResult.finishingCents > 0 && (
+              <div className="summary-line"><span>Finishing &amp; assembly</span><span className="mono">{formatCad(calcResult.finishingCents)}</span></div>
+            )}
+            {calcResult.rushSurchargeCents > 0 && (
+              <div className="summary-line"><span>Rush surcharge</span><span className="mono">{formatCad(calcResult.rushSurchargeCents)}</span></div>
+            )}
+            {calcResult.specialOrderSurchargeCents > 0 && (
+              <div className="summary-line"><span>Special-order procurement</span><span className="mono">{formatCad(calcResult.specialOrderSurchargeCents)}</span></div>
+            )}
+            {calcResult.discountCents > 0 && (
+              <div className="summary-line"><span>Discount</span><span className="mono">-{formatCad(calcResult.discountCents)}</span></div>
+            )}
+            {calcResult.gstCents > 0 && (
+              <div className="summary-line"><span>GST</span><span className="mono">{formatCad(calcResult.gstCents)}</span></div>
+            )}
+            {calcResult.pstCents > 0 && (
+              <div className="summary-line"><span>BC PST</span><span className="mono">{formatCad(calcResult.pstCents)}</span></div>
+            )}
+            <div className="summary-line summary-line-total">
+              <span>Total (CAD)</span>
+              <span id="wb-grand-total" className="mono">{formatCad(calcResult.grandTotalCents)}</span>
+            </div>
+            <div className="summary-line summary-line-deposit">
+              <span>Required Deposit</span>
+              <span id="wb-deposit-total" className="mono">{formatCad(calcResult.depositCents)}</span>
+            </div>
+            <div className="summary-line xsmall muted">
+              <span>Balance at pickup · Est. {calcResult.turnaroundMinDays}–{calcResult.turnaroundMaxDays} bus. days</span>
+              <span className="mono">{formatCad(calcResult.balanceAtPickupCents)}</span>
+            </div>
+          </div>
+
+          {calcResult.warnings.map((w, i) => (
+            <div key={i} className={`callout xsmall ${w.code === 'PROCUREMENT_EXCEEDS_TOTAL' ? 'callout-danger' : 'callout-warn'}`}>
+              {w.message}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Approve & Send */}
+      <div className="workbench-plate stack-sm">
+        <div className="small" style={{ fontWeight: 700 }}>Approve &amp; Share with Customer</div>
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor="wb-expiry">Quote Valid For (days)</label>
+            <input id="wb-expiry" className="input mono" type="number" min="1" max="60" value={expiryDays} onChange={(e) => setExpiryDays(e.target.value)} />
+          </div>
+          <div className="field">
+            <label htmlFor="wb-public-note">Customer-Visible Note (optional)</label>
+            <input id="wb-public-note" className="input" placeholder="e.g. Printed on X2D at 0.20mm" value={publicNote} onChange={(e) => setPublicNote(e.target.value)} />
+          </div>
+        </div>
+        {hasProcurementWarn && (
+          <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
+            <input type="checkbox" checked={allowOverride} onChange={(e) => setAllowOverride(e.target.checked)} />
+            <span className="xsmall">I understand procurement exceeds order total and still want to approve.</span>
+          </label>
+        )}
+
+        {wbError && <div className="callout callout-danger small">{wbError}</div>}
+        {wbMessage && <div id="wb-message" className="callout callout-ok small">{wbMessage}</div>}
+
+        <div className="row" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <button
+            id="wb-approve-btn"
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void handleApprove()}
+            disabled={approving}
+          >
+            {approving ? 'Approving...' : 'Approve & Send Quote'}
+          </button>
+          {trackingUrl && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(trackingUrl);
+                  setCopiedLink(true);
+                  setTimeout(() => setCopiedLink(false), 2000);
+                }}
+              >
+                {copiedLink ? 'Link Copied' : 'Copy Customer Quote Link'}
+              </button>
+              <a href={detail.quote.customerTrackingPath!} target="_blank" rel="noopener noreferrer" className="btn btn-ghost btn-sm">
+                Open Customer View
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
