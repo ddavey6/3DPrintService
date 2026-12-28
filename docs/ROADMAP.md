@@ -10,8 +10,8 @@
   - Automated unit, API integration, and Playwright E2E tests (desktop + 390px iPhone).
 - **Stage 2 — Filament Catalogue & Physical Spool Inventory** ✅ Complete
   - Seeded 328 genuine Bambu Lab products from MIT-licensed `SpoolmanDB` (zero invented prices/SKUs), CSV/Excel import preview & validation + template/backup export, individual physical spools, iPhone quick adjustments (`%`, slider, grams, tare scale, business/personal/failed print), reliability-ranked overwrite guards, append-only ledger, allocation planner, atomic SQLite-trigger reservations (`15%` / `100%` / custom), and live public `/materials` + `/quote` colour availability.
-- **Stage 3 — Google Drive Uploads, 3D Preview & Quote Workbench** ⏳ Planned
-  - Private 5 TB Google Drive file uploads (`.stl`, `.3mf`, `.obj`, `.step`), lazy-loaded Three.js 3D preview (`.stl`/`.3mf`/`.obj`), browser-side sliced `.gcode.3mf` parser (`fflate`), browser-side `Tesseract.js` screenshot OCR with dark-mode inversion, manual fallback, special-order pricing workflow, and 1-tap quote approval.
+- **Stage 3 — Google Drive Uploads, 3D Preview & Quote Workbench** ✅ Complete
+  - Private 5 TB Google Drive REST v3 adapter (`docs/STORAGE_GOOGLE_DRIVE.md`) with local-dev chunked D1 fallback, STL/OBJ/STEP/3MF magic-byte & ZIP-bomb guards, 30-day expiry cleanup, lazy Three.js 3D preview (`.stl`/`.3mf`/`.obj`, printer fit badges, scale presets), selective-decompression Bambu `.gcode.3mf`/`.3mf`/`.gcode` parser, lazy `Tesseract.js` OCR with dark-mode auto-inversion, Admin Quote Workbench (live stock checks, special-order procurement, `PROCUREMENT_EXCEEDS_TOTAL` guard, 1-tap approval), and customer quote acceptance with rendered Interac e-Transfer deposit instructions.
 - **Stage 4 — Order Management, e-Transfer Payments & Notifications** ⏳ Planned
   - Full 22-state order workflow, Interac e-Transfer payment & refund ledger, customer quote-acceptance screen with BC distance-sales disclosures, pickup address release at `ready_for_pickup`, Brevo free email + `ntfy` free push notifications.
 - **Stage 5 — Bambu Lab Read-Only Integration (PoC → Bridge)** ⏳ Planned

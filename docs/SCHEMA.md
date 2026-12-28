@@ -36,9 +36,18 @@ Migrations live in `apps/api/migrations/` and run in sorted order.
 - Generated via `scripts/generate-bambu-seed.mjs` from MIT-licensed `Donkie/SpoolmanDB` (`328` genuine Bambu Lab products).
 - `retail_price_cad_cents` is `NULL` and `sku` / `colour_code` / `supplier_url` are empty strings — **zero fabricated pricing or SKUs**.
 
-## Planned Future Tables (Stages 3–6)
+## Migration `0004_stage3_files_and_workbench.sql` (Stage 3)
 
-- **Stage 3:** `quote_files` (Google Drive file IDs, SHA-256, expiry), `slicer_imports`
+- Extends `quotes` with `public_token_enc` (AES-256-GCM encrypted tracking token so owners can copy a customer's quote link without storing plaintext tokens), `reviewed_input_json`, `approved_quote_json`, `approved_total_cents`, `approved_deposit_cents`, `approved_at`, `quote_expires_at`, `accepted_at`, and `assigned_printer_id`.
+
+| Table | Purpose | Key Design Notes |
+|---|---|---|
+| `quote_files` | Private uploaded model files | Stores `original_filename`, `sanitized_filename`, `file_ext`, `file_kind` (`stl_binary`, `stl_ascii`, `3mf_sliced`, `3mf_unsliced`, `obj`, `step`), `size_bytes`, `sha256_hex`, `storage_provider` (`google_drive` or `local_d1`), `storage_key` (never returned publicly), `dimensions_json`, `metadata_json`, `expires_at` (30 days), `deleted_at`. |
+| `quote_file_chunks` | Local-dev storage fallback | Stores `384 KB` base64-encoded chunks strictly when `ENVIRONMENT === 'local'` and Google Drive secrets are absent. Staging/production never write binary uploads to D1. |
+| `slicer_imports` | Slicer / OCR import audit ledger | Tracks `source_type` (`sliced_3mf`, `unsliced_3mf`, `gcode`, `screenshot_ocr`, `manual`), `filename`, OCR `confidence`, `extracted_summary_json`, and `warnings_json`. |
+
+## Planned Future Tables (Stages 4–6)
+
 - **Stage 4:** `orders`, `order_events`, `payments`, `notification_logs`
 - **Stage 5:** `printer_telemetry_snapshots`, `print_jobs`
 - **Stage 6:** `expenses`, `labour_logs`, `maintenance_logs`

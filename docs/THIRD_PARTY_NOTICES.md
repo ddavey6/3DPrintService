@@ -9,4 +9,5 @@
 
 ## Core Runtime Libraries
 
-- `hono`, `zod`, `react`, `react-dom`, `react-router-dom`, `papaparse`, `read-excel-file`, `write-excel-file` (all permissive open-source licenses — MIT / Apache-2.0).
+- `hono`, `zod`, `react`, `react-dom`, `react-router-dom`, `papaparse`, `read-excel-file`, `write-excel-file`, `fflate`, `three` (`STLLoader`, `OBJLoader`, `ThreeMFLoader`, `OrbitControls`) — **MIT License**.
+- `tesseract.js` — **Apache-2.0 License** (in-browser WebAssembly OCR; loaded lazily only when processing a screenshot).
