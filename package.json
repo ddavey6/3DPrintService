@@ -17,10 +17,12 @@
     "test": "pnpm test:unit && pnpm test:api",
     "test:e2e": "node --experimental-strip-types tests/e2e/stage1.spec.ts",
     "test:e2e:stage2": "node --experimental-strip-types tests/e2e/stage2.spec.ts",
+    "test:e2e:stage3": "node --experimental-strip-types tests/e2e/stage3.spec.ts",
     "db:migrate:local": "pnpm --filter @cv3dp/api db:migrate:local"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "fflate": "^0.8.4",
     "playwright-core": "^1.59.1",
     "typescript": "^5.8.3"
   }
