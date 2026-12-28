@@ -2,6 +2,12 @@ import type {
   AvailabilityStatus,
   BusinessSettings,
   CustomerFriendlyStatus,
+  EstimatedJobProfitabilityResult,
+  ExpenseCategory,
+  ExpensePaymentMethod,
+  FinanceSettings,
+  LabourTaskType,
+  MaintenanceComponentType,
   ModelDimensions,
   OrderStatus,
   PaymentEntryType,
@@ -13,8 +19,12 @@ import type {
   PublicBusinessSettings,
   QuoteCalculationInput,
   QuoteCalculationResult,
+  RealizedPeriodProfitabilityResult,
+  ReportDateRange,
+  ReportPeriod,
   SpoolLocation,
   SpoolStatus,
+  TaxThresholdsReport,
 } from '@cv3dp/core';
 
 export interface PublicPrinterInfo {
@@ -553,6 +563,8 @@ export interface AdminDashboardResponse {
     totalPhysicalGrams: number;
     totalReservedGrams: number;
     unreconciledPrintJobs: number;
+    monthlyRevenueCents: number;
+    monthlyEstimatedProfitCents: number;
   };
   countsByStatus: Record<string, number>;
   printers: Array<{
@@ -1333,6 +1345,9 @@ export const api = {
       amsModel?: string | null;
       wattsEstimate?: number;
       operatingHours?: number;
+      purchaseCostCents?: number;
+      usefulHours?: number;
+      residualValueCents?: number;
     },
   ) =>
     apiRequest<{ ok: boolean; id: number; updatedAt: string }>(`/api/admin/printers/${id}`, {
@@ -1399,4 +1414,272 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  // Stage 6: Operating Expenses, Maintenance, Labour & Financial/Tax Reports
+  listExpenses: (params?: { category?: string; startDate?: string; endDate?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.category) qs.set('category', params.category);
+    if (params?.startDate) qs.set('startDate', params.startDate);
+    if (params?.endDate) qs.set('endDate', params.endDate);
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      expenses: AdminExpense[];
+      summary: {
+        count: number;
+        totalAmountCents: number;
+        totalTaxCents: number;
+        totalWithTaxCents: number;
+        byCategory: Record<string, number>;
+      };
+    }>(`/api/admin/expenses${suffix}`);
+  },
+  createExpense: (body: {
+    expenseDate: string;
+    category: ExpenseCategory;
+    vendor?: string;
+    description: string;
+    amountCents: number;
+    taxCents?: number;
+    paymentMethod?: ExpensePaymentMethod;
+    printerId?: number | null;
+    quoteId?: number | null;
+    spoolId?: number | null;
+    receiptReference?: string;
+    isDeductible?: boolean;
+    notes?: string;
+  }) => apiRequest<{ ok: boolean; id: number }>('/api/admin/expenses', { method: 'POST', body: JSON.stringify(body) }),
+  updateExpense: (id: number, body: Record<string, unknown>) =>
+    apiRequest<{ ok: boolean; id: number; updatedAt: string }>(`/api/admin/expenses/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteExpense: (id: number) =>
+    apiRequest<{ ok: boolean; id: number }>(`/api/admin/expenses/${id}`, { method: 'DELETE' }),
+  listMaintenance: (params?: { printerId?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.printerId) qs.set('printerId', String(params.printerId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ logs: AdminMaintenanceLog[]; summary: { count: number; totalCostCents: number } }>(
+      `/api/admin/maintenance${suffix}`,
+    );
+  },
+  createMaintenance: (body: {
+    printerId: number;
+    performedAt: string;
+    componentType: MaintenanceComponentType;
+    title: string;
+    costCents?: number;
+    printerHoursAtService?: number | null;
+    recordExpense?: boolean;
+    vendor?: string;
+    paymentMethod?: ExpensePaymentMethod;
+    receiptReference?: string;
+    notes?: string;
+  }) =>
+    apiRequest<{ ok: boolean; id: number; expenseId: number | null }>('/api/admin/maintenance', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteMaintenance: (id: number, deleteExpense = false) =>
+    apiRequest<{ ok: boolean; id: number }>(
+      `/api/admin/maintenance/${id}${deleteExpense ? '?deleteExpense=1' : ''}`,
+      { method: 'DELETE' },
+    ),
+  listLabour: (params?: { quoteId?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.quoteId) qs.set('quoteId', String(params.quoteId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      logs: AdminLabourLog[];
+      summary: { count: number; businessMinutes: number; businessCostCents: number; personalMinutes: number };
+    }>(`/api/admin/labour${suffix}`);
+  },
+  createLabour: (body: {
+    quoteId?: number | null;
+    printerId?: number | null;
+    workDate: string;
+    taskType: LabourTaskType;
+    minutes: number;
+    hourlyRateCents?: number;
+    isPersonal?: boolean;
+    notes?: string;
+  }) =>
+    apiRequest<{ ok: boolean; id: number; hourlyRateCents: number; costCents: number }>('/api/admin/labour', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteLabour: (id: number) =>
+    apiRequest<{ ok: boolean; id: number }>(`/api/admin/labour/${id}`, { method: 'DELETE' }),
+  getOrderProfitability: (orderId: number) =>
+    apiRequest<OrderProfitabilityResponse>(`/api/admin/orders/${orderId}/profitability`),
+  getFinancialReport: (params: { period: ReportPeriod; startDate?: string; endDate?: string }) => {
+    const qs = new URLSearchParams({ period: params.period });
+    if (params.startDate) qs.set('startDate', params.startDate);
+    if (params.endDate) qs.set('endDate', params.endDate);
+    return apiRequest<AdminReportSummaryResponse>(`/api/admin/reports/summary?${qs.toString()}`);
+  },
 };
+
+export interface AdminExpense {
+  id: number;
+  expenseDate: string;
+  category: ExpenseCategory;
+  categoryLabel: string;
+  vendor: string;
+  description: string;
+  amountCents: number;
+  taxCents: number;
+  totalCents: number;
+  currency: string;
+  paymentMethod: ExpensePaymentMethod;
+  paymentMethodLabel: string;
+  printerId: number | null;
+  printerName: string | null;
+  quoteId: number | null;
+  quoteNumber: string | null;
+  spoolId: number | null;
+  spoolCode: string | null;
+  receiptReference: string;
+  isDeductible: boolean;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminMaintenanceLog {
+  id: number;
+  printerId: number;
+  printerName: string;
+  printerCode: string;
+  performedAt: string;
+  componentType: MaintenanceComponentType;
+  componentLabel: string;
+  title: string;
+  costCents: number;
+  printerHoursAtService: number | null;
+  expenseId: number | null;
+  notes: string;
+  createdAt: string;
+}
+
+export interface AdminLabourLog {
+  id: number;
+  quoteId: number | null;
+  quoteNumber: string | null;
+  printerId: number | null;
+  printerName: string | null;
+  workDate: string;
+  taskType: LabourTaskType;
+  taskLabel: string;
+  minutes: number;
+  hourlyRateCents: number;
+  costCents: number;
+  isPersonal: boolean;
+  notes: string;
+  createdAt: string;
+}
+
+export interface OrderProfitabilityResponse {
+  orderId: number;
+  quoteNumber: string;
+  status: string;
+  printerName: string | null;
+  depreciationPerHourCents: number;
+  consumedGrams: number;
+  wastedGrams: number;
+  estimated: EstimatedJobProfitabilityResult;
+  realized: RealizedPeriodProfitabilityResult;
+  labourLogs: Array<{
+    id: number;
+    workDate: string;
+    taskType: LabourTaskType;
+    taskLabel: string;
+    minutes: number;
+    hourlyRateCents: number;
+    costCents: number;
+    isPersonal: boolean;
+    notes: string;
+  }>;
+}
+
+export interface AdminReportSummaryResponse {
+  dateRange: ReportDateRange;
+  financeSettings: FinanceSettings;
+  revenueAndDeposits: {
+    completedOrderCount: number;
+    completedOrderRevenueCents: number;
+    depositsHeldOrderCount: number;
+    depositsHeldCents: number;
+    grossCashCollectedCents: number;
+    refundsCents: number;
+    netCashCollectedCents: number;
+    outstandingBalancesCents: number;
+  };
+  estimatedSummary: {
+    revenueCents: number;
+    materialActualCostCents: number;
+    materialRetailCostCents: number;
+    electricityCostCents: number;
+    depreciationCostCents: number;
+    failedPrintContingencyPercent: number;
+    failedPrintContingencyCents: number;
+    labourCostCents: number;
+    estimatedEconomicProfitCents: number;
+  };
+  realizedSummary: RealizedPeriodProfitabilityResult;
+  personalPrinting: {
+    printCount: number;
+    gramsUsed: number;
+    estimatedRetailCostCents: number;
+    labourMinutes: number;
+    revenueCents: number;
+  };
+  revenueByMaterial: Array<{
+    materialCode: string;
+    orderCount: number;
+    grams: number;
+    revenueCents: number;
+  }>;
+  revenueByPrinter: Array<{
+    printerId: number;
+    printerCode: string;
+    printerName: string;
+    orderCount: number;
+    revenueCents: number;
+    totalOperatingHours: number;
+    periodBusinessHours: number;
+    periodJobCount: number;
+    periodFailedCount: number;
+    failureRatePercent: number;
+    wastedGrams: number;
+    electricityCostCents: number;
+    depreciationCostCents: number;
+    depreciationPerHourCents: number;
+    maintenanceCostCents: number;
+    estimatedProfitCents: number;
+  }>;
+  revenueByOrderType: {
+    standard: { count: number; revenueCents: number };
+    rush: { count: number; revenueCents: number };
+    specialOrder: { count: number; revenueCents: number };
+    customCad: { count: number; revenueCents: number };
+  };
+  inventoryValuation: {
+    activeSpoolCount: number;
+    totalPhysicalGrams: number;
+    totalReservedGrams: number;
+    totalAvailableGrams: number;
+    purchaseCostValueCents: number;
+    retailReplacementValueCents: number;
+  };
+  taxThresholds: TaxThresholdsReport;
+  bookkeeping: {
+    orders: Array<Record<string, unknown>>;
+    payments: Array<Record<string, unknown>>;
+    expenses: AdminExpense[];
+    maintenance: Array<Record<string, unknown>>;
+    labour: Array<Record<string, unknown>>;
+    inventory: Array<Record<string, unknown>>;
+  };
+}

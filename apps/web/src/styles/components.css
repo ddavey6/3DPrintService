@@ -2012,11 +2012,134 @@
 }
 
 /* ---------- Mobile Utility Tweaks ---------- */
+/* ---------- Stage 6: Expenses, Labour & Financial Reports ---------- */
+.finance-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.profit-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--color-border);
+  font-size: 0.875rem;
+  min-width: 0;
+}
+
+.profit-row:last-child {
+  border-bottom: none;
+}
+
+.profit-row > :last-child {
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-align: right;
+}
+
+.profit-row.total {
+  border-top: 1.5px solid var(--color-border-strong);
+  border-bottom: none;
+  margin-top: 4px;
+  padding-top: 10px;
+  font-weight: 700;
+}
+
+.report-bar-track {
+  width: 100%;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.report-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-gradient);
+  transition: width 0.25s ease;
+}
+
+.report-bar-fill.ok {
+  background: var(--color-emerald);
+}
+
+.report-bar-fill.warning {
+  background: #d97706;
+}
+
+.report-bar-fill.exceeded {
+  background: var(--color-danger-ink);
+}
+
+.threshold-card {
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.threshold-card.warning {
+  border-color: var(--color-warn-border);
+  background: var(--color-warn-bg);
+}
+
+.threshold-card.exceeded {
+  border-color: var(--color-danger-border);
+  background: var(--color-danger-bg);
+}
+
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.finance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.finance-table th,
+.finance-table td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.finance-table th {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-ink-soft);
+}
+
+.finance-table td.num,
+.finance-table th.num {
+  text-align: right;
+}
+
 @media (max-width: 640px) {
   .ams-tray-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .printer-status-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .finance-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

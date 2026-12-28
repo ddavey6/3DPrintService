@@ -45,6 +45,9 @@ export function AdminPrintersPage() {
   const [editingPrinterId, setEditingPrinterId] = useState<number | null>(null);
   const [editStatus, setEditStatus] = useState('idle');
   const [editNotes, setEditNotes] = useState('');
+  const [editPurchaseDollars, setEditPurchaseDollars] = useState('');
+  const [editUsefulHours, setEditUsefulHours] = useState('');
+  const [editResidualDollars, setEditResidualDollars] = useState('');
   const [savingPrinter, setSavingPrinter] = useState(false);
 
   // Untagged slot linking selections keyed by `${printerId}:${location}:${slotIndex}`
@@ -131,9 +134,19 @@ export function AdminPrintersPage() {
     setNotice(null);
     setError(null);
     try {
-      await api.updatePrinter(printerId, { availabilityStatus: editStatus, notes: editNotes });
+      const payload: {
+        availabilityStatus: string;
+        notes: string;
+        purchaseCostCents?: number;
+        usefulHours?: number;
+        residualValueCents?: number;
+      } = { availabilityStatus: editStatus, notes: editNotes };
+      if (editPurchaseDollars.trim()) payload.purchaseCostCents = Math.max(0, Math.round(Number(editPurchaseDollars) * 100));
+      if (editUsefulHours.trim()) payload.usefulHours = Math.max(1, Math.round(Number(editUsefulHours)));
+      if (editResidualDollars.trim()) payload.residualValueCents = Math.max(0, Math.round(Number(editResidualDollars) * 100));
+      await api.updatePrinter(printerId, payload);
       setEditingPrinterId(null);
-      setNotice('Printer status and notes saved.');
+      setNotice('Printer status, depreciation, and notes saved.');
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update printer.');
@@ -644,6 +657,43 @@ export function AdminPrintersPage() {
                       <option value="error">Error</option>
                     </select>
                   </div>
+                  <div className="grid-3">
+                    <div className="field">
+                      <label htmlFor={`printer-cost-${p.code}`}>Purchase (CAD)</label>
+                      <input
+                        id={`printer-cost-${p.code}`}
+                        className="input mono"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={editPurchaseDollars}
+                        onChange={(e) => setEditPurchaseDollars(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`printer-useful-${p.code}`}>Useful Hrs</label>
+                      <input
+                        id={`printer-useful-${p.code}`}
+                        className="input mono"
+                        type="number"
+                        min="1"
+                        value={editUsefulHours}
+                        onChange={(e) => setEditUsefulHours(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`printer-residual-${p.code}`}>Residual (CAD)</label>
+                      <input
+                        id={`printer-residual-${p.code}`}
+                        className="input mono"
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={editResidualDollars}
+                        onChange={(e) => setEditResidualDollars(e.target.value)}
+                      />
+                    </div>
+                  </div>
                   <div className="field">
                     <label htmlFor={`printer-notes-${p.code}`}>Workshop Notes</label>
                     <textarea
@@ -682,6 +732,9 @@ export function AdminPrintersPage() {
                       setEditingPrinterId(p.id);
                       setEditStatus(p.availabilityStatus);
                       setEditNotes(p.notes);
+                      setEditPurchaseDollars((p.purchaseCostCents / 100).toFixed(2));
+                      setEditUsefulHours(String(p.usefulHours));
+                      setEditResidualDollars((p.residualValueCents / 100).toFixed(2));
                     }}
                   >
                     Edit status / notes

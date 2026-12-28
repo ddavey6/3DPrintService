@@ -6,11 +6,13 @@ import {
   BrandMark,
   IconBell,
   IconCatalogue,
+  IconChart,
   IconHome,
   IconMore,
   IconOrders,
   IconPrinter,
   IconQuotes,
+  IconReceipt,
   IconSettings,
   IconSpool,
   IconTag,
@@ -32,6 +34,8 @@ const ADMIN_DESKTOP_NAV: NavEntry[] = [
   { to: '/admin/catalogue', label: 'Catalogue', end: false, Icon: IconCatalogue },
   { to: '/admin/pricing', label: 'Pricing', end: false, Icon: IconTag },
   { to: '/admin/printers', label: 'Printers', end: false, Icon: IconPrinter },
+  { to: '/admin/expenses', label: 'Expenses', end: false, Icon: IconReceipt },
+  { to: '/admin/reports', label: 'Reports', end: false, Icon: IconChart },
   { to: '/admin/notifications', label: 'Notifications', end: false, Icon: IconBell },
   { to: '/admin/settings', label: 'Settings', end: false, Icon: IconSettings },
 ];
@@ -55,6 +59,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     '/admin/catalogue',
     '/admin/pricing',
     '/admin/printers',
+    '/admin/expenses',
+    '/admin/reports',
     '/admin/notifications',
     '/admin/settings',
   ].some((p) => location.pathname.startsWith(p));
@@ -205,6 +211,14 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               <Link to="/admin/printers" className="btn btn-secondary">
                 <IconPrinter size={17} />
                 Printers
+              </Link>
+              <Link to="/admin/expenses" className="btn btn-secondary">
+                <IconReceipt size={17} />
+                Expenses &amp; Labour
+              </Link>
+              <Link to="/admin/reports" className="btn btn-secondary">
+                <IconChart size={17} />
+                Reports &amp; Tax
               </Link>
               <Link to="/admin/notifications" className="btn btn-secondary">
                 <IconBell size={17} />

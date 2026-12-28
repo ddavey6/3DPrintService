@@ -251,3 +251,25 @@ export function IconBell(props: IconProps) {
     </BaseIcon>
   );
 }
+
+export function IconReceipt(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z" />
+      <line x1="8" y1="8" x2="16" y2="8" />
+      <line x1="8" y1="12" x2="16" y2="12" />
+      <line x1="8" y1="16" x2="12" y2="16" />
+    </BaseIcon>
+  );
+}
+
+export function IconChart(props: IconProps) {
+  return (
+    <BaseIcon {...props}>
+      <line x1="4" y1="20" x2="20" y2="20" />
+      <rect x="6" y="12" width="3" height="8" rx="0.5" />
+      <rect x="11" y="7" width="3" height="13" rx="0.5" />
+      <rect x="16" y="4" width="3" height="16" rx="0.5" />
+    </BaseIcon>
+  );
+}

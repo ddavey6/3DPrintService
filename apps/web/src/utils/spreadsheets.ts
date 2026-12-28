@@ -118,3 +118,31 @@ export async function downloadXlsx(
   ];
   await writeXlsxFile(sheetData).toFile(filename);
 }
+
+export interface MultiSheetExportDef {
+  name: string;
+  headers: readonly string[];
+  rows: SpreadsheetRow[];
+}
+
+export async function downloadMultiSheetXlsx(filename: string, sheets: MultiSheetExportDef[]) {
+  const payload = sheets.map((s) => {
+    const data: Row[] = [
+      s.headers.map((h) => ({ value: h, fontWeight: 'bold' as const })),
+      ...s.rows.map((r) =>
+        s.headers.map((h) => {
+          const v = r[h];
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            return { type: Number, value: v };
+          }
+          return { type: String, value: v === null || v === undefined ? '' : String(v) };
+        }),
+      ),
+    ];
+    return {
+      sheet: s.name.slice(0, 31),
+      data,
+    };
+  });
+  await writeXlsxFile(payload).toFile(filename);
+}

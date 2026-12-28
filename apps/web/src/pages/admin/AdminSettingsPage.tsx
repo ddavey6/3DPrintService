@@ -301,6 +301,181 @@ export function AdminSettingsPage() {
         </div>
       )}
 
+      {settings.finance && (
+        <div id="finance-settings-panel" className="panel stack">
+          <div>
+            <h2>Financial &amp; Operating Cost Defaults (Owner-Only)</h2>
+            <p className="xsmall muted">
+              These rates power internal profitability estimates and tax-threshold alerts only. They are never returned to public pages or customers.
+            </p>
+          </div>
+          <div className="grid-4">
+            <div className="field">
+              <label htmlFor="fin-elec-rate">Electricity Rate (¢/kWh)</label>
+              <input
+                id="fin-elec-rate"
+                className="input mono"
+                type="number"
+                min="0"
+                max="500"
+                value={settings.finance.electricityRateCentsPerKwh}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      electricityRateCentsPerKwh: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fin-labour-rate">Labour Rate (CAD/hr)</label>
+              <input
+                id="fin-labour-rate"
+                className="input mono"
+                type="number"
+                step="0.5"
+                min="0"
+                value={(settings.finance.labourHourlyRateCents / 100).toFixed(2)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      labourHourlyRateCents: Math.max(0, Math.round((Number(e.target.value) || 0) * 100)),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fin-contingency-pct">Est. Failure Contingency (%)</label>
+              <input
+                id="fin-contingency-pct"
+                className="input mono"
+                type="number"
+                step="1"
+                min="0"
+                max="100"
+                value={settings.finance.failedPrintContingencyPercent}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      failedPrintContingencyPercent: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fin-fallback-spool">Fallback Spool Retail (CAD/kg)</label>
+              <input
+                id="fin-fallback-spool"
+                className="input mono"
+                type="number"
+                step="0.01"
+                min="0"
+                value={(settings.finance.defaultFilamentReplacementCentsPerKg / 100).toFixed(2)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      defaultFilamentReplacementCentsPerKg: Math.max(
+                        0,
+                        Math.round((Number(e.target.value) || 0) * 100),
+                      ),
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div className="grid-4">
+            <div className="field">
+              <label htmlFor="fin-pst-warn">BC PST Warning (CAD)</label>
+              <input
+                id="fin-pst-warn"
+                className="input mono"
+                type="number"
+                min="0"
+                value={Math.round(settings.finance.pstSmallSellerWarningCents / 100)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      pstSmallSellerWarningCents: Math.max(0, Math.round((Number(e.target.value) || 0) * 100)),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fin-pst-limit">BC PST Threshold (CAD)</label>
+              <input
+                id="fin-pst-limit"
+                className="input mono"
+                type="number"
+                min="1"
+                value={Math.round(settings.finance.pstSmallSellerThresholdCents / 100)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      pstSmallSellerThresholdCents: Math.max(100, Math.round((Number(e.target.value) || 10000) * 100)),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fin-gst-warn">CRA GST Warning (CAD)</label>
+              <input
+                id="fin-gst-warn"
+                className="input mono"
+                type="number"
+                min="0"
+                value={Math.round(settings.finance.gstSmallSupplierWarningCents / 100)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      gstSmallSupplierWarningCents: Math.max(0, Math.round((Number(e.target.value) || 0) * 100)),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="fin-gst-limit">CRA GST Threshold (CAD)</label>
+              <input
+                id="fin-gst-limit"
+                className="input mono"
+                type="number"
+                min="1"
+                value={Math.round(settings.finance.gstSmallSupplierThresholdCents / 100)}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    finance: {
+                      ...settings.finance!,
+                      gstSmallSupplierThresholdCents: Math.max(100, Math.round((Number(e.target.value) || 30000) * 100)),
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       <div>
         <button
           id="settings-save-btn"

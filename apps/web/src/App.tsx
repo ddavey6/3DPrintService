@@ -17,6 +17,8 @@ import { AdminInventoryPage } from './pages/admin/AdminInventoryPage.tsx';
 import { AdminCataloguePage } from './pages/admin/AdminCataloguePage.tsx';
 import { AdminPricingPage } from './pages/admin/AdminPricingPage.tsx';
 import { AdminPrintersPage } from './pages/admin/AdminPrintersPage.tsx';
+import { AdminExpensesPage } from './pages/admin/AdminExpensesPage.tsx';
+import { AdminReportsPage } from './pages/admin/AdminReportsPage.tsx';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage.tsx';
 
 export function App() {
@@ -40,6 +42,8 @@ export function App() {
           <Route path="/admin/catalogue" element={<AdminLayout><AdminCataloguePage /></AdminLayout>} />
           <Route path="/admin/pricing" element={<AdminLayout><AdminPricingPage /></AdminLayout>} />
           <Route path="/admin/printers" element={<AdminLayout><AdminPrintersPage /></AdminLayout>} />
+          <Route path="/admin/expenses" element={<AdminLayout><AdminExpensesPage /></AdminLayout>} />
+          <Route path="/admin/reports" element={<AdminLayout><AdminReportsPage /></AdminLayout>} />
           <Route path="/admin/notifications" element={<AdminLayout><AdminNotificationsPage /></AdminLayout>} />
           <Route path="/admin/settings" element={<AdminLayout><AdminSettingsPage /></AdminLayout>} />
 

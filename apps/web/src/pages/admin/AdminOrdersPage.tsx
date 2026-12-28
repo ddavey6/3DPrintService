@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
+  LABOUR_TASK_LABELS,
+  LABOUR_TASK_TYPES,
   PAYMENT_ENTRY_LABELS,
   PAYMENT_ENTRY_TYPES,
   PAYMENT_METHODS,
@@ -7,6 +9,7 @@ import {
   PAYMENT_STATE_LABELS,
   SPOOL_LOCATION_LABELS,
   formatCad,
+  type LabourTaskType,
   type OrderStatus,
   type PaymentEntryType,
   type PaymentMethod,
@@ -17,6 +20,7 @@ import {
   type AdminOrderDetail,
   type AdminOrdersResponse,
   type AdminPrinterInfo,
+  type OrderProfitabilityResponse,
 } from '../../api/client.ts';
 import { ColourSwatch } from '../../components/ColourSwatch.tsx';
 import { IconClock, IconExternal, IconLayers, IconMapPin, IconSpool } from '../../components/Icons.tsx';
@@ -88,6 +92,12 @@ export function AdminOrdersPage() {
   const [notifyType, setNotifyType] = useState<ManualNotifyType>('pickup_reminder');
   const [notifyNote, setNotifyNote] = useState('');
 
+  // Stage 6: Order profitability & quick labour log
+  const [profitability, setProfitability] = useState<OrderProfitabilityResponse | null>(null);
+  const [labourTask, setLabourTask] = useState<LabourTaskType>('finishing');
+  const [labourMinutes, setLabourMinutes] = useState('15');
+  const [loggingLabour, setLoggingLabour] = useState(false);
+
   const syncFormFromDetail = useCallback((d: AdminOrderDetail) => {
     setPrinterId(d.order.assignedPrinterId ? String(d.order.assignedPrinterId) : '');
     setFilamentEta(d.order.filamentSupplierEta ?? '');
@@ -128,8 +138,12 @@ export function AdminOrdersPage() {
         setActionErr(null);
       }
       try {
-        const res = await api.getOrderDetail(id);
+        const [res, profRes] = await Promise.all([
+          api.getOrderDetail(id),
+          api.getOrderProfitability(id).catch(() => null),
+        ]);
         setDetail(res);
+        setProfitability(profRes);
         syncFormFromDetail(res);
       } catch (err) {
         setActionErr(err instanceof Error ? err.message : 'Unable to load order details.');
@@ -137,6 +151,29 @@ export function AdminOrdersPage() {
     },
     [syncFormFromDetail],
   );
+
+  const handleLogOrderLabour = async () => {
+    if (!detail) return;
+    const mins = Number(labourMinutes);
+    if (!Number.isFinite(mins) || mins <= 0) return;
+    setLoggingLabour(true);
+    setActionErr(null);
+    try {
+      await api.createLabour({
+        quoteId: detail.order.id,
+        workDate: new Date().toISOString().slice(0, 10),
+        taskType: labourTask,
+        minutes: mins,
+      });
+      setActionMsg(`Logged ${mins} min hands-on labour.`);
+      const prof = await api.getOrderProfitability(detail.order.id);
+      setProfitability(prof);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Unable to log labour.');
+    } finally {
+      setLoggingLabour(false);
+    }
+  };
 
   useEffect(() => {
     void loadOrders();
@@ -942,6 +979,65 @@ export function AdminOrdersPage() {
                   </div>
                 )}
               </div>
+
+              {/* Stage 6: Order Profitability & Quick Labour */}
+              {profitability && (
+                <div id="order-profitability-card" className="panel-subtle stack-sm">
+                  <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                    <h3>Order Profitability (Owner-Only)</h3>
+                    <Link to="/admin/reports" className="xsmall">Full Reports →</Link>
+                  </div>
+                  <div className="finance-grid">
+                    <div className="workbench-plate" style={{ padding: '10px 12px', gap: '3px' }}>
+                      <div className="xsmall soft" style={{ fontWeight: 700 }}>Estimated (with contingency)</div>
+                      <div className="profit-row"><span>Material / Elec. / Dep.</span><span className="mono">{formatCad(profitability.estimated.filamentRetailCostCents + profitability.estimated.electricityCostCents + profitability.estimated.depreciationCostCents)}</span></div>
+                      <div className="profit-row"><span>Failure Contingency</span><span className="mono">{formatCad(profitability.estimated.failedPrintContingencyCents)}</span></div>
+                      <div className="profit-row total"><span>Est. Economic Profit</span><span className="mono">{formatCad(profitability.estimated.estimatedEconomicProfitCents)}</span></div>
+                    </div>
+                    <div className="workbench-plate" style={{ padding: '10px 12px', gap: '3px' }}>
+                      <div className="xsmall soft" style={{ fontWeight: 700 }}>Realized (no contingency)</div>
+                      <div className="profit-row"><span>Used / Waste</span><span className="mono">{profitability.consumedGrams} g / {profitability.wastedGrams} g</span></div>
+                      <div className="profit-row"><span>Logged Labour</span><span className="mono">{profitability.realized.labourMinutes} min ({formatCad(profitability.realized.labourCostCents)})</span></div>
+                      <div className="profit-row total"><span>Economic Profit</span><span className="mono">{formatCad(profitability.realized.economicProfitCents)}</span></div>
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                    <div className="field" style={{ flex: '1 1 140px' }}>
+                      <label htmlFor="order-labour-task">Task</label>
+                      <select
+                        id="order-labour-task"
+                        className="select"
+                        value={labourTask}
+                        onChange={(e) => setLabourTask(e.target.value as LabourTaskType)}
+                      >
+                        {LABOUR_TASK_TYPES.map((t) => (
+                          <option key={t} value={t}>{LABOUR_TASK_LABELS[t]}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field" style={{ width: '90px' }}>
+                      <label htmlFor="order-labour-minutes">Minutes</label>
+                      <input
+                        id="order-labour-minutes"
+                        className="input mono"
+                        type="number"
+                        min="1"
+                        value={labourMinutes}
+                        onChange={(e) => setLabourMinutes(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      id="order-labour-log-btn"
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={loggingLabour}
+                      onClick={() => void handleLogOrderLabour()}
+                    >
+                      {loggingLabour ? 'Saving...' : 'Log Labour'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Order Timeline */}
               {detail.events.length > 0 && (

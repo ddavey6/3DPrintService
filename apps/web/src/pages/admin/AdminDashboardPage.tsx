@@ -38,6 +38,12 @@ export function AdminDashboardPage() {
           <Link to="/admin/inventory" className="btn btn-secondary btn-sm">
             Inventory
           </Link>
+          <Link to="/admin/expenses" className="btn btn-secondary btn-sm">
+            Expenses
+          </Link>
+          <Link to="/admin/reports" className="btn btn-secondary btn-sm">
+            Reports
+          </Link>
           <Link to="/admin/quotes" className="btn btn-primary btn-sm">
             Open Quotes
           </Link>
@@ -202,7 +208,7 @@ export function AdminDashboardPage() {
       </div>
 
       <div className="callout callout-info small">
-        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails sent today. Read-only Bambu Lab MQTT sync bridge, simulator, and print job reconciliation (Stage 5) are active. Next up: Stage 6 expenses &amp; profitability reports.
+        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · Month revenue <strong>{formatCad(data.counts.monthlyRevenueCents ?? 0)}</strong> · {data.counts.printerCount} printers configured · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails sent today. Operating expenses, maintenance, labour tracking, and BC PST/GST financial reports (Stage 6) are active. Next up: Stage 7 security audit &amp; launch readiness.
       </div>
     </div>
   );
