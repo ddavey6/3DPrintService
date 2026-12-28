@@ -1,6 +1,6 @@
 # Implementation Status
 
-**Last Updated:** 2026-12-27 (Stage 3 complete & verified locally)
+**Last Updated:** 2026-12-27 (Stage 3 + Pacific Studio UI redesign verified locally)
 **Active Stage:** Ready for Stage 4 — Order Management, Interac e-Transfer Payments, Pickup Release & Notifications
 
 ## Completed
@@ -19,16 +19,23 @@
     2. Mobile `390px` right-edge clipping in `.admin-quotes-grid` / `.workbench-plate` (masked by `overflow-x: hidden`) — fixed with `minmax(0, 1fr)`, `min-width: 0; max-width: 100%`, wider desktop workbench column, and panel `maxRight` assertion in `stage3.spec.ts`.
     3. `"Loading 3D mesh..."` overlay lingering for one frame over the rendered model — fixed by rendering the first frame before publishing dimensions.
     4. `onDimensionsMeasured` remaining inside `ModelPreview3D.tsx` `useEffect` deps caused re-parse loops on the 334,510-triangle `.3mf` mesh + continuous 60fps RAF starved software WebGL — fixed by removing the callback from deps and switching to on-demand rendering (`controls.enableDamping = false`).
+- **UI Redesign — "Pacific Studio" Light-First Design System (`docs/DESIGN_SYSTEM.md`):**
+  - Replaced beige/dark boxy styling with crisp sunlit coastal palette (`#f7fafc` canvas, ocean teal `#0d8a82`, Comox sky `#0284c7`, warm coral `#ea6337`, deep navy `#0f2438`), layered soft shadows, frosted-glass headers & mobile bottom nav, and pill CTAs.
+  - Defaulted `apps/web/index.html` strictly to light mode unless the user explicitly toggles dark mode; loaded `Outfit` display headings alongside `Plus Jakarta Sans` and `JetBrains Mono`.
+  - Generated and optimized bespoke hero studio photo (`apps/web/public/hero-studio.webp`, 91 KB); added shared zero-dependency `BrandMark` & SVG icons (`apps/web/src/components/Icons.tsx`).
+  - Split `/quote` into 3 elevated stepped cards, upgraded `/materials` to 40px glossy swatches, brightened `ModelPreview3D.tsx` studio lighting/grid (`#eef6fa` light / `#111d27` dark), added KPI icon badges & wrapping mobile workbench buttons (`.workbench-plate .btn`).
+  - Updated the standalone interactive HTML preview artifact (`comox_valley_3d_printing_preview.html`) to match Pacific Studio.
 
-## Stage 3 Verification Evidence (2026-12-27)
+## Verification Evidence (2026-12-27, post-UI redesign)
 
 - `pnpm typecheck`: **Passed** (0 errors across `@cv3dp/core`, `@cv3dp/api`, `@cv3dp/web`).
-- `pnpm test:unit`: **50 / 50 passed** (including conditional real `Knitted_Bauble_Daniel.3mf` parsed in `< 100ms` without decompressing 32 MB mesh XML).
-- `pnpm test:api`: **12 / 12 passed** (Stage 1 + Stage 2 + Stage 3 upload security, SHA-256 download roundtrip, stock shortfall, `409` procurement guard, pricing v2 lock, quote acceptance privacy, and mocked `GoogleDriveStorageAdapter`).
-- `pnpm build`: **Passed** (Vite 8; lazy chunks verified: `ModelPreview3D-B0iHjlft.js` `609K` / `src-Bd6pD74c.js` `17K` / main `index-CVDiYE92.js` `687K` / `index-BkJX5IlF.css` `26K`).
+- `pnpm test:unit`: **50 / 50 passed**.
+- `pnpm test:api`: **12 / 12 passed**.
+- `pnpm build`: **Passed** (Vite 8; `dist/hero-studio.webp` bundled; `index-Y6ndVgGV.css` `34.22 kB` / `6.72 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`).
 - `pnpm db:migrate:local`: **Passed** (`0001`–`0004` on fresh local Wrangler D1 `4.177.0`).
-- `pnpm test:e2e` (Stage 1) & `pnpm test:e2e:stage2` (Stage 2): **PASSED** prior to final Stage 3-only CSS/3D-viewer polish.
-- `pnpm test:e2e:stage3`: **PASSED** on fresh local D1 (`desktop 1280×800` + `iPhone 390×844`, zero console/page errors, strict panel `maxRight` overflow check passed, zero unreplaced `{{...}}` placeholders). Real `Knitted_Bauble_Daniel.3mf` uploaded in `826ms` and measured at `89.5 × 87.8 × 98.7 mm · 334,510 tris`.
+- `pnpm test:e2e` (Stage 1) & `pnpm test:e2e:stage2` (Stage 2): **PASSED** (`desktop 1280×800` + `iPhone 390×844`).
+- `pnpm test:e2e:stage3` (Stage 3): **PASSED** on fresh local D1 (`desktop 1280×800` + `iPhone 390×844`, strict `maxRight` overflow check passed, real `Knitted_Bauble_Daniel.3mf` previewed at `89.5 × 87.8 × 98.7 mm · 334,510 tris`).
+- Standalone HTML preview artifact: verified in headless Chrome (`1280×800` and `390×844`, zero overflow, zero console/page errors, visual screenshots inspected).
 
 ## Not Yet Active / Pending
 
