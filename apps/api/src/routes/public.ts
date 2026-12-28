@@ -30,6 +30,7 @@ import {
   generateRandomHex,
   generateRandomToken,
   getClientIp,
+  getRequiredSessionSecret,
   hashIp,
   maskEmail,
   sha256Hex,
@@ -253,7 +254,7 @@ publicRoutes.get('/catalogue', async (c) => {
 });
 
 publicRoutes.post('/estimate', async (c) => {
-  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
   const rl = await checkRateLimit(c.env.DB, `estimate:${ipH}`, 60, 60);
   if (!rl.allowed) {
@@ -289,7 +290,7 @@ publicRoutes.post('/estimate', async (c) => {
 });
 
 publicRoutes.post('/quotes', async (c) => {
-  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
   const rl = await checkRateLimit(c.env.DB, `quote_submit:${ipH}`, 10, 3600);
   if (!rl.allowed) {
@@ -494,7 +495,7 @@ publicRoutes.post('/quotes', async (c) => {
 });
 
 publicRoutes.post('/quotes/:token/files', async (c) => {
-  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
   const rl = await checkRateLimit(c.env.DB, `file_upload:${ipH}`, 20, 3600);
   if (!rl.allowed) {
@@ -707,6 +708,13 @@ publicRoutes.post('/quotes/:token/files', async (c) => {
 });
 
 publicRoutes.get('/quotes/:token', async (c) => {
+  const ipSalt = getRequiredSessionSecret(c.env);
+  const ipH = await hashIp(c.req.raw, ipSalt);
+  const rl = await checkRateLimit(c.env.DB, `quote_track:${ipH}`, 120, 300);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many tracking requests. Please wait a moment.' }, 429);
+  }
+
   const token = c.req.param('token')?.trim();
   if (!token || token.length < 24 || token.length > 128) {
     return c.json({ error: 'Invalid tracking link.' }, 404);
@@ -957,7 +965,7 @@ publicRoutes.get('/quotes/:token', async (c) => {
 });
 
 publicRoutes.post('/quotes/:token/accept', async (c) => {
-  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
   const rl = await checkRateLimit(c.env.DB, `quote_accept:${ipH}`, 15, 3600);
   if (!rl.allowed) {
@@ -1135,7 +1143,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
 });
 
 publicRoutes.post('/quotes/:token/pickup-request', async (c) => {
-  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
   const rl = await checkRateLimit(c.env.DB, `pickup_req:${ipH}`, 10, 3600);
   if (!rl.allowed) {

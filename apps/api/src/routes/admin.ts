@@ -1,6 +1,7 @@
 import {
   LOW_STOCK_THRESHOLD_G,
   ORDER_STATUS_LABELS,
+  adminChangePasswordSchema,
   adminLoginSchema,
   adminPricingUpdateSchema,
   adminQuoteUpdateSchema,
@@ -17,9 +18,12 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { HonoEnv } from '../types.ts';
 import {
+  DUMMY_PASSWORD_HASH,
   decryptToken,
   generateRandomToken,
+  getRequiredSessionSecret,
   hashIp,
+  hashPassword,
   sha256Hex,
   verifyPassword,
 } from '../lib/crypto.ts';
@@ -31,6 +35,7 @@ import {
   getBusinessSettings,
   writeAuditLog,
 } from '../lib/seed.ts';
+import { backupRoutes } from './backup.ts';
 import { bambuAdminRoutes } from './bambu.ts';
 import { financeRoutes } from './finance.ts';
 import { inventoryRoutes } from './inventory.ts';
@@ -45,25 +50,43 @@ export const adminRoutes = new Hono<HonoEnv>();
 function isAllowedOrigin(c: Context<HonoEnv>): boolean {
   const method = c.req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
-  const originHeader = c.req.header('origin');
-  if (!originHeader) return true; // Non-browser clients / same-origin fetch without Origin header
-  let origin: string;
-  try {
-    origin = new URL(originHeader).origin;
-  } catch {
+
+  const secFetchSite = c.req.header('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     return false;
   }
+
   const requestOrigin = new URL(c.req.url).origin;
-  if (origin === requestOrigin) return true;
   const configured = c.env.PUBLIC_BASE_URL?.trim();
+  let configuredOrigin: string | null = null;
   if (configured) {
     try {
-      if (origin === new URL(configured).origin) return true;
+      configuredOrigin = new URL(configured).origin;
     } catch {
-      // ignore invalid config
+      configuredOrigin = null;
     }
   }
-  return false;
+
+  const matchesAllowed = (candidateUrl: string): boolean => {
+    try {
+      const origin = new URL(candidateUrl).origin;
+      return origin === requestOrigin || (configuredOrigin !== null && origin === configuredOrigin);
+    } catch {
+      return false;
+    }
+  };
+
+  const originHeader = c.req.header('origin');
+  if (originHeader) {
+    return matchesAllowed(originHeader);
+  }
+
+  const refererHeader = c.req.header('referer');
+  if (refererHeader) {
+    return matchesAllowed(refererHeader);
+  }
+
+  return true; // Non-browser clients / same-origin fetch without Origin or Referer
 }
 
 adminRoutes.use('*', async (c, next) => {
@@ -117,7 +140,7 @@ const requireAdmin: MiddlewareHandler<HonoEnv> = async (c, next) => {
 };
 
 adminRoutes.post('/auth/login', async (c) => {
-  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
   const rl = await checkRateLimit(c.env.DB, `admin_login:${ipH}`, 10, 900);
   if (!rl.allowed) {
@@ -152,9 +175,10 @@ adminRoutes.post('/auth/login', async (c) => {
       is_active: number;
     }>();
 
-  const valid = user && user.is_active === 1
-    ? await verifyPassword(parsed.data.password, user.password_hash)
-    : false;
+  const valid =
+    user && user.is_active === 1
+      ? await verifyPassword(parsed.data.password, user.password_hash)
+      : await verifyPassword(parsed.data.password, DUMMY_PASSWORD_HASH).then(() => false);
 
   if (!user || !valid) {
     await writeAuditLog(c.env.DB, {
@@ -231,6 +255,61 @@ adminRoutes.get('/auth/me', requireAdmin, async (c) => {
   return c.json({ user: c.get('adminUser') });
 });
 
+adminRoutes.post('/auth/change-password', requireAdmin, async (c) => {
+  const user = c.get('adminUser')!;
+  const currentSessionHash = c.get('sessionTokenHash') ?? '';
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+  const parsed = adminChangePasswordSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      {
+        error: parsed.error.issues[0]?.message ?? 'Invalid password change payload.',
+        issues: parsed.error.flatten().fieldErrors,
+      },
+      400,
+    );
+  }
+
+  const row = await c.env.DB.prepare(
+    'SELECT id, password_hash FROM admin_users WHERE id = ?1 AND is_active = 1',
+  )
+    .bind(user.id)
+    .first<{ id: number; password_hash: string }>();
+  if (!row) {
+    return c.json({ error: 'Admin account not found.' }, 404);
+  }
+
+  const ok = await verifyPassword(parsed.data.currentPassword, row.password_hash);
+  if (!ok) {
+    return c.json({ error: 'Current password is incorrect.' }, 401);
+  }
+
+  const newHash = await hashPassword(parsed.data.newPassword);
+  const now = new Date().toISOString();
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE admin_users SET password_hash = ?1, updated_at = ?2 WHERE id = ?3').bind(
+      newHash,
+      now,
+      user.id,
+    ),
+    c.env.DB.prepare('DELETE FROM admin_sessions WHERE user_id = ?1 AND token_hash != ?2').bind(
+      user.id,
+      currentSessionHash,
+    ),
+    c.env.DB.prepare(
+      `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, details_json, ip_hash, created_at)
+       VALUES ('admin', ?1, 'admin_password_changed', 'admin_user', ?2, '{}', '', ?3)`,
+    ).bind(user.id, String(user.id), now),
+  ]);
+
+  return c.json({ ok: true, message: 'Password updated and other sessions revoked.' });
+});
+
 // All remaining admin routes require authentication.
 adminRoutes.use('*', requireAdmin);
 adminRoutes.route('/', inventoryRoutes);
@@ -238,6 +317,7 @@ adminRoutes.route('/', workbenchRoutes);
 adminRoutes.route('/', orderRoutes);
 adminRoutes.route('/', bambuAdminRoutes);
 adminRoutes.route('/', financeRoutes);
+adminRoutes.route('/', backupRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
   const nowIso = new Date().toISOString();
@@ -623,7 +703,7 @@ adminRoutes.get('/quotes/:id', async (c) => {
 
   let customerTrackingPath: string | null = null;
   if (typeof row.public_token_enc === 'string' && row.public_token_enc) {
-    const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+    const ipSalt = getRequiredSessionSecret(c.env);
     const decrypted = await decryptToken(row.public_token_enc, ipSalt);
     if (decrypted) customerTrackingPath = `/track/${decrypted}`;
   }

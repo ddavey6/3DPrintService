@@ -29,7 +29,7 @@ import {
 } from '@cv3dp/core';
 import { Hono } from 'hono';
 import type { HonoEnv } from '../types.ts';
-import { decryptToken } from '../lib/crypto.ts';
+import { decryptToken, getRequiredSessionSecret } from '../lib/crypto.ts';
 import {
   getNotificationProviderStatus,
   notifyAdminEvent,
@@ -756,7 +756,7 @@ orderRoutes.get('/orders/:id', async (c) => {
 
   let customerTrackingPath: string | null = null;
   if (typeof row.public_token_enc === 'string' && row.public_token_enc) {
-    const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+    const ipSalt = getRequiredSessionSecret(c.env);
     const dec = await decryptToken(row.public_token_enc, ipSalt);
     if (dec) customerTrackingPath = `/track/${dec}`;
   }
@@ -922,7 +922,7 @@ orderRoutes.post('/orders/:id/payments', async (c) => {
   const settings = await getBusinessSettings(c.env.DB);
   let trackingPath: string | null = null;
   if (quote.public_token_enc) {
-    const dec = await decryptToken(quote.public_token_enc, c.env.SESSION_SECRET ?? 'cv3dp-local-salt');
+    const dec = await decryptToken(quote.public_token_enc, getRequiredSessionSecret(c.env));
     if (dec) trackingPath = `/track/${dec}`;
   }
 
@@ -1308,7 +1308,7 @@ orderRoutes.post('/orders/:id/transition', async (c) => {
 
   let trackingPath: string | null = null;
   if (quote.public_token_enc) {
-    const dec = await decryptToken(quote.public_token_enc, c.env.SESSION_SECRET ?? 'cv3dp-local-salt');
+    const dec = await decryptToken(quote.public_token_enc, getRequiredSessionSecret(c.env));
     if (dec) trackingPath = `/track/${dec}`;
   }
 
@@ -1460,7 +1460,7 @@ orderRoutes.post('/orders/:id/notify', async (c) => {
   }
   let trackingPath: string | null = null;
   if (quote.public_token_enc) {
-    const dec = await decryptToken(quote.public_token_enc, c.env.SESSION_SECRET ?? 'cv3dp-local-salt');
+    const dec = await decryptToken(quote.public_token_enc, getRequiredSessionSecret(c.env));
     if (dec) trackingPath = `/track/${dec}`;
   }
 

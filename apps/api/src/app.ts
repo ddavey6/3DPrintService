@@ -13,6 +13,25 @@ export function createApp(): Hono<HonoEnv> {
     c.header('X-Frame-Options', 'DENY');
     c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
     c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    if (new URL(c.req.url).protocol === 'https:') {
+      c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+  });
+
+  app.use('/api/admin/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
+
+  app.use('/api/sync/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
+  });
+
+  app.use('/api/public/quotes/*', async (c, next) => {
+    await next();
+    c.header('Cache-Control', 'no-store');
   });
 
   app.get('/api/health', (c) => {

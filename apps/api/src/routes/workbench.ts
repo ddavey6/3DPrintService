@@ -6,6 +6,7 @@ import {
   calculateQuote,
   canTransitionOrderStatus,
   classifyProductAvailability,
+  sanitizeDownloadFilename,
   type OrderStatus,
   type PricingRules,
   type QuoteCalculationInput,
@@ -13,7 +14,7 @@ import {
 } from '@cv3dp/core';
 import { Hono } from 'hono';
 import type { HonoEnv } from '../types.ts';
-import { decryptToken } from '../lib/crypto.ts';
+import { decryptToken, getRequiredSessionSecret } from '../lib/crypto.ts';
 import { notifyCustomerOrderEvent } from '../lib/notifications.ts';
 import { getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import { resolveFileStorage } from '../lib/storage.ts';
@@ -310,7 +311,7 @@ workbenchRoutes.get('/quotes/:id/files/:fileId/download', async (c) => {
     status: 200,
     headers: {
       'Content-Type': 'application/octet-stream',
-      'Content-Disposition': `attachment; filename="${row.sanitized_filename.replace(/"/g, '')}"`,
+      'Content-Disposition': `attachment; filename="${sanitizeDownloadFilename(row.sanitized_filename)}"`,
       'Content-Length': String(safeBuf.byteLength),
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'private, no-store',
@@ -776,7 +777,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
 
   try {
     const settings = await getBusinessSettings(c.env.DB);
-    const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+    const ipSalt = getRequiredSessionSecret(c.env);
     const rawToken = quote.public_token_enc
       ? await decryptToken(quote.public_token_enc, ipSalt)
       : null;

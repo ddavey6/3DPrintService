@@ -188,3 +188,31 @@ export function maskEmail(email: string): string {
   const visible = local.length <= 2 ? local.charAt(0) : local.slice(0, 2);
   return `${visible}***@${domain}`;
 }
+
+/**
+ * Valid PBKDF2-SHA256 hash (16-byte salt, 32-byte digest, 100,000 iterations)
+ * used on unknown-email logins so timing matches valid-account verification.
+ */
+export const DUMMY_PASSWORD_HASH =
+  'pbkdf2_sha256$100000$Y3YzZHAtZHVtbXktc2FsdA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+
+/**
+ * Fail-closed session/encryption secret resolver.
+ * Allows a local fallback strictly when ENVIRONMENT === 'local'.
+ */
+export function getRequiredSessionSecret(env: {
+  SESSION_SECRET?: string;
+  ENVIRONMENT?: string;
+}): string {
+  const secret = env.SESSION_SECRET?.trim() ?? '';
+  if (secret.length >= 24) {
+    return secret;
+  }
+  if (env.ENVIRONMENT === 'local') {
+    return secret || 'cv3dp-local-salt';
+  }
+  throw new Error(
+    'SESSION_SECRET must be configured (minimum 24 characters) outside local development.',
+  );
+}
+
