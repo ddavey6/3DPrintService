@@ -234,6 +234,7 @@ export const publicQuoteRequestSchema = z
         z.object({
           materialCode: z.string().min(1).max(40),
           colourName: z.string().trim().max(80).default(''),
+          productId: z.number().int().positive().optional(),
         }),
       )
       .min(1)
