@@ -56,7 +56,16 @@ Migrations live in `apps/api/migrations/` and run in sorted order.
 | `payments` | Interac e-Transfer, cash & refund ledger | Append-only ledger keyed to `quote_id` (`ON DELETE RESTRICT`). Columns: `entry_type` (`deposit`, `partial_payment`, `final_balance`, `refund`), `method` (`interac_etransfer`, `cash_pickup`, `other`), `amount_cents` (positive integer), `currency` (`CAD`), `reference_code`, `payer_name`, `notes`, `received_at`, `recorded_by_user_id`, `created_at`. Indexed on `(quote_id, received_at DESC)` and `(received_at DESC)`. |
 | `notification_logs` | Delivery audit, dedupe & daily cap tracking | Tracks `quote_id` (nullable), `channel` (`email_brevo`, `push_ntfy`), `recipient_role` (`customer`, `admin`), `recipient_target`, `event_type`, `dedupe_key`, `subject`, `body_preview`, `status` (`sent`, `skipped_unconfigured`, `skipped_disabled`, `skipped_deduped`, `failed`), `provider_message_id`, `error_message`, `created_at`. Indexed for dedupe cooldown lookup and UTC daily Brevo counter (`285/day` soft cap). |
 
-## Planned Future Tables (Stages 5–6)
+## Migration `0006_stage5_bambu_sync.sql` (Stage 5)
 
-- **Stage 5:** `printer_telemetry_snapshots`, `print_jobs`
+- Extends `printers` with **8 telemetry & reliability columns**: `firmware_version`, `last_sync_at`, `last_sync_status` (`'never'`, `'ok'`, `'error'`), `last_sync_error`, `sync_verified_on_hardware` (only set `1` by non-simulated `/api/sync/bambu/push`), `live_state_json`, `failed_print_count`, and `total_wasted_grams`.
+
+| Table | Purpose | Key Design Notes |
+|---|---|---|
+| `bridge_tokens` | Hashed outbound bridge credentials | Stores `label`, `token_prefix`, unique SHA-256 `token_hash` (never plaintext), `is_active`, `last_used_at`, `revoked_at`, `created_by_user_id`, `created_at`. |
+| `printer_telemetry_snapshots` | Dedupe & telemetry history ring | Stores `printer_id` (FK cascade), `event_hash` (60s duplicate suppression for live MQTT packets), `gcode_state`, `is_simulated`, `summary_json`, `reported_at`, `created_at`. Pruned to latest 50 rows per printer. |
+| `print_jobs` | Print job lifecycle & reconciliation ledger | Unique `external_job_key`, `printer_id`, nullable `quote_id`, `subtask_name`, `job_type` (`unclassified`, `business`, `personal`, `failed`), `gcode_state`, progress, estimated/actual/wasted grams, duration minutes, `ams_mapping_json`, `is_simulated`, `filament_reconciled`, `hours_recorded` (idempotent operating-hour guard), `spool_id`, `deduction_skipped_reason`, notes, timestamps. |
+
+## Planned Future Tables (Stage 6)
+
 - **Stage 6:** `expenses`, `labour_logs`, `maintenance_logs`

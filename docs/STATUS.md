@@ -1,7 +1,7 @@
 # Implementation Status
 
-**Last Updated:** 2026-12-28 (Stage 4 complete and verified locally)
-**Active Stage:** Ready for Stage 5 — Bambu Lab Read-Only Integration Proof of Concept (plus optional UI fine-tuning pass)
+**Last Updated:** 2026-12-28 (Stage 5 complete and verified locally; live LAN hardware probe pending owner test)
+**Active Stage:** Ready for Stage 6 — Operating Costs, Profitability & Bookkeeping Reports (plus optional owner LAN PoC probe & UI fine-tuning pass)
 
 ## Completed
 
@@ -13,29 +13,34 @@
 - **UI Redesign — "Pacific Studio" Light-First Design System (`docs/DESIGN_SYSTEM.md`):**
   - Sunlit coastal light-first palette (`#f7fafc`, ocean teal `#0d8a82`, sky `#0284c7`, coral `#ea6337`, navy `#0f2438`), `Outfit` + `Plus Jakarta Sans` + `JetBrains Mono`, `apps/web/public/hero-studio.webp` (91 KB), zero-dep `Icons.tsx`.
 - **Stage 4 — Order Management, Interac e-Transfer Payments, Pickup Release & Notifications:**
-  - `@cv3dp/core`: `payments.ts` (`computePaymentSummary`, `shouldReleasePickupAddress`, `renderNotificationTemplate`, `computePickupDeadlineIso`, `computeBcSupplyDateIso`), notification defaults & schemas (including `deposit_confirmed` and `order_completed` in `adminManualNotifySchema`).
-  - D1 migration `0005_stage4_orders_payments_notifications.sql`: 13 lifecycle/BC compliance columns on `quotes`, append-only `payments` ledger, and `notification_logs` audit/dedupe/daily-cap table.
-  - Pure-fetch notification service (`apps/api/src/lib/notifications.ts`, setup guide in `docs/NOTIFICATIONS.md`): Brevo Free (`300/day`, `285/day` UTC soft cap) + `ntfy.sh` free iPhone push with ASCII `Title` sanitization, deduplication cooldowns, and graceful `skipped_unconfigured` fallback.
-  - API routes (`apps/api/src/routes/orders.ts` + wired `admin.ts`, `workbench.ts`, `public.ts`): hard deposit gate (`409 DEPOSIT_REQUIRED`), completion balance gate (`409 OUTSTANDING_BALANCE`), over-refund gate (`409 REFUND_EXCEEDS_PAID`), manual pickup-email privacy gate (`409 PICKUP_NOT_READY`), atomic auto-reserve on deposit confirmation, trigger-backed filament consumption at `ready_for_pickup`, release on cancel/refund, failed-print waste logging, immutable BC BPCPA `acceptance_snapshot_json` + `bc_supply_date`, strict pickup address release on `GET /api/public/quotes/:token`, and `POST /api/public/quotes/:token/pickup-request`.
-  - Web UI: `/admin/orders` (`AdminOrdersPage.tsx`), `/admin/notifications` (`AdminNotificationsPage.tsx`), upgraded `TrackOrderPage.tsx` (BC disclosure box, payment summary, privacy-gated `#pickup-instructions-card` + pickup window form, filament ETA, customer timeline), `AdminDashboardPage.tsx`, `AdminQuotesPage.tsx` (`Manage Order & Payments →`), `AdminSettingsPage.tsx` (editable email templates & toggles), and `AdminLayout.tsx` (kept `"Filament Catalogue"` inside mobile `More` sheet).
-  - Updated standalone interactive preview artifact (`comox_valley_3d_printing_preview.html`) with Stage 4 `Orders & Payments`, `Notifications`, BC disclosure, and pickup-address privacy demo.
+  - `0005_stage4_orders_payments_notifications.sql`, `payments.ts`, `notifications.ts` (`docs/NOTIFICATIONS.md`), `orders.ts`, `/admin/orders`, `/admin/notifications`, upgraded `TrackOrderPage.tsx`, BC BPCPA acceptance disclosure snapshot, and privacy-gated pickup address release.
+- **Stage 5 — Bambu Lab Read-Only Sync PoC, Local Bridge & Print Job Reconciliation (`docs/BAMBU_SYNC.md`):**
+  - `@cv3dp/core`: `bambu-sync.ts` (three-state `remain` guard, `home_flag & 0x80` check, AMS Lite guard, `tray_weight: "0"` guard, `vt_tray`, strict privacy stripping, `mapBambuTrayMaterialToCode`, `classifyPrinterSyncHealth`, Stage 5 Zod schemas) + `sync_problem` notification event.
+  - Zero-dependency local bridge (`tools/bambu-bridge/`): `mqtt-readonly.mjs` (physically blocks every command except `pushall`), `mqtt-readonly.d.mts`, `poc-probe.mjs` one-shot LAN diagnostic CLI with `--save-sanitized-fixture`, outbound-only `bridge.mjs` daemon, and `bridge.config.example.json` (`bridge.config.json` gitignored).
+  - D1 migration `0006_stage5_bambu_sync.sql`: 8 telemetry/reliability columns on `printers`, `bridge_tokens` (SHA-256 hashed, revocable), `printer_telemetry_snapshots` (60s dedupe ring for live MQTT packets, pruned to 50/printer), and `print_jobs` (`external_job_key` UNIQUE, `hours_recorded` idempotency guard).
+  - API routes (`apps/api/src/routes/bambu.ts`, mounted at `/api/sync/bambu` and `/api/admin`): Bearer-authenticated `/push` & `/error`, hashed token CRUD, honest simulator (`isSimulated: true` never flips `sync_verified_on_hardware`), RFID auto-create/match + public catalogue live stock, kitchen-scale protection (`reliability=5` over `ams_sync=1`), stale timestamp rejection, untagged slot linking, spool removal preservation (`storage_shelf`, preserving `remaining_g` & `reserved_g`), live DB spool hydration onto `liveState.trays` in `GET /printers`, duplicate `FINISH` idempotency, personal/failed/business reconciliation (`409 ALREADY_RECONCILED`, business double-deduction prevention), and offline manual print logging.
+  - Web UI: upgraded `/admin/printers` (`AdminPrintersPage.tsx` with honest PoC banner, semantic sync pills and status badges, AMS trays, scale-protected indicator, slot linking, print-job reconciliation, bridge tokens, simulator), compact **Printers & Sync Status** strip on `/admin` Dashboard, mobile placeholder polish in `AdminOrdersPage.tsx`, and Pacific Studio CSS styles in `components.css`.
+  - Updated standalone interactive preview artifact (`comox_valley_3d_printing_preview.html`) with Stage 5 `Printers & Sync` tab and simulator/scale-protection/reconciliation demo.
 
-## Verification Evidence (2026-12-28, Stage 4)
+## Verification Evidence (2026-12-28, Stage 5)
 
 - `pnpm typecheck`: **Passed** (0 errors across `@cv3dp/core`, `@cv3dp/api`, `@cv3dp/web`).
-- `pnpm test:unit`: **56 / 56 passed** (7 test files, incl. `payments.test.ts`).
-- `pnpm test:api`: **15 / 15 passed** (4 test files, incl. `stage4.test.ts` with mocked Brevo/`ntfy` and `PICKUP_NOT_READY` guard).
-- `pnpm build`: **Passed** (Vite 8; `index-Y6ndVgGV.css` `34.22 kB` / `6.72 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`).
-- `pnpm db:migrate:local`: **Passed** (`0001`–`0005` on fresh local Wrangler D1).
-- `pnpm test:e2e`, `pnpm test:e2e:stage2`, `pnpm test:e2e:stage3`, `pnpm test:e2e:stage4`: **ALL 4 PASSED** on fresh local D1 (`desktop 1280×800` + `iPhone 390×844`, zero console/page errors, zero horizontal overflow).
-- Visual screenshot inspection completed for `desktop-admin-orders.png`, `mobile-admin-orders.png`, `desktop-track-pickup.png`, and `desktop-admin-notifications.png`.
-- Standalone HTML preview artifact: verified in headless Chrome (`1280×800` and `390×844`, `HERO_IMG` intact, Stage 4 payment/privacy/notification demo exercised, zero console/page errors, zero overflow).
+- `pnpm test:unit`: **62 / 62 passed** (8 test files, incl. `bambu-sync.test.ts` and `mqtt-readonly.mjs` packet framing + non-`pushall` block).
+- `pnpm test:api`: **20 / 20 passed** (5 test files, incl. `stage5.test.ts` covering all 11 assertion groups).
+- `pnpm build`: **Passed** (Vite 8; `index-Dn9ReONa.css` `36.31 kB` / `7.04 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`).
+- `pnpm db:migrate:local`: **Passed** (`0001`–`0006` on fresh local Wrangler D1).
+- Playwright E2E suites on fresh local D1 (`desktop 1280×800` + `iPhone 390×844`, zero console/page errors, zero horizontal overflow):
+  - `pnpm test:e2e`, `pnpm test:e2e:stage2`, `pnpm test:e2e:stage3`, `pnpm test:e2e:stage4`: **ALL 4 PASSED**.
+  - `pnpm test:e2e:stage5`: **PASSED** (re-run after fixing `loadAll()` refresh order, `measurement_source === 'scale'` badge check, CSS token names, semantic `error`/`FAILED` badges, and live `403 g` Slot 1 hydration).
+- Visual screenshot inspection completed for updated `desktop-admin-printers.png` and `mobile-admin-printers.png` (confirmed styled green `Live` & grey `Not Connected` pills, red `error`/`FAILED` badges, live `403 g` on Slot 1, and clean `390×844` layout).
+- Standalone HTML preview artifact: verified in headless Chrome (`1280×800` and `390×844`, `HERO_IMG` intact, Stage 5 simulator + scale protection + reconcile exercised, zero console/page errors, zero overflow).
 
 ## Not Yet Active / Pending
 
-- No live Cloudflare Workers, D1 databases, Google Drive OAuth secrets, Brevo API keys, or `ntfy` topics have been provisioned yet (requires owner approval / setup).
-- Stages 5–8 (Bambu Lab X2D / AMS 2 Pro / A1 Mini read-only sync PoC, operating costs & profitability reports, security audit & launch, optional future upgrades) are pending.
+- **Live hardware PoC test pending:** Automatic Bambu Lab sync is **not** marked verified on physical hardware until the owner runs `tools/bambu-bridge/poc-probe.mjs` / `bridge.mjs` against their X2D + AMS 2 Pro & A1 Mini on their home LAN.
+- No live Cloudflare Workers, D1 databases, Google Drive OAuth secrets, Brevo API keys, or `ntfy` topics have been provisioned yet (requires owner approval / setup). Zero charges incurred (`$0`).
+- Stages 6–8 (operating costs & profitability reports, security audit & launch, optional future upgrades) are pending.
 
 ## Next Recommended Antigravity Model
 
-- **Stage 5 (Bambu Lab PoC) & UI Fine-Tuning:** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `High`; `Gemini Helium` at `High` on trial plans).
+- **Stage 6 (Operating Costs, Profitability & Bookkeeping Reports):** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `High`; `Gemini Helium` at `High` on trial plans).
