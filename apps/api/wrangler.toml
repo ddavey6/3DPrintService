@@ -51,3 +51,10 @@ binding = "DB"
 database_name = "cv3dp-db-prod"
 database_id = "REPLACE-WITH-PROD-D1-ID"
 migrations_dir = "migrations"
+
+# Stage 3 Google Drive private storage secrets (set via `wrangler secret put` — never commit values):
+# - GOOGLE_DRIVE_CLIENT_ID
+# - GOOGLE_DRIVE_CLIENT_SECRET
+# - GOOGLE_DRIVE_REFRESH_TOKEN
+# - GOOGLE_DRIVE_FOLDER_ID
+# See docs/STORAGE_GOOGLE_DRIVE.md for zero-card setup instructions.

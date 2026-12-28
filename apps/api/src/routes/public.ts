@@ -1,12 +1,19 @@
 import {
+  FILE_RETENTION_DAYS,
   LOW_STOCK_THRESHOLD_G,
+  MAX_FILES_PER_QUOTE,
+  MAX_UPLOAD_BYTES,
   calculateQuote,
   classifyProductAvailability,
+  modelDimensionsSchema,
+  parseSlicerFile,
+  publicQuoteAcceptSchema,
   publicQuoteRequestSchema,
   quoteCalculationInputSchema,
   toCustomerFriendlyStatus,
   toPublicBusinessSettings,
   validateExternalModelUrl,
+  validateUploadedModelFile,
   type OrderStatus,
   type PricingRules,
   type QuoteCalculationResult,
@@ -14,15 +21,18 @@ import {
 import { Hono } from 'hono';
 import type { HonoEnv } from '../types.ts';
 import {
+  encryptToken,
   generateRandomHex,
   generateRandomToken,
   getClientIp,
   hashIp,
   maskEmail,
   sha256Hex,
+  sha256HexBytes,
 } from '../lib/crypto.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
-import { ensureSeeded, getActivePricingVersion, getBusinessSettings } from '../lib/seed.ts';
+import { ensureSeeded, getActivePricingVersion, getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
+import { resolveFileStorage } from '../lib/storage.ts';
 import { verifyTurnstileToken } from '../lib/turnstile.ts';
 
 export const publicRoutes = new Hono<HonoEnv>();
@@ -94,6 +104,7 @@ publicRoutes.get('/config', async (c) => {
   const turnstileBypass =
     c.env.ENVIRONMENT === 'local' && c.env.TURNSTILE_BYPASS_LOCAL === 'true';
 
+  const storage = resolveFileStorage(c.env);
   c.header('Cache-Control', 'public, max-age=30');
   return c.json({
     business: publicSettings,
@@ -103,7 +114,10 @@ publicRoutes.get('/config', async (c) => {
     },
     printers,
     features: {
-      directFileUploadsEnabled: false,
+      directFileUploadsEnabled: storage !== null,
+      storageProvider: storage?.provider ?? 'unconfigured',
+      maxUploadBytes: MAX_UPLOAD_BYTES,
+      maxFilesPerQuote: MAX_FILES_PER_QUOTE,
       liveSpoolInventoryEnabled: true,
       turnstileEnabled: Boolean(turnstileSiteKey) && !turnstileBypass,
       turnstileSiteKey: turnstileBypass ? '' : turnstileSiteKey,
@@ -346,6 +360,7 @@ publicRoutes.post('/quotes', async (c) => {
 
   const trackingToken = generateRandomToken(32);
   const trackingTokenHash = await sha256Hex(trackingToken);
+  const trackingTokenEnc = await encryptToken(trackingToken, ipSalt);
   const now = new Date().toISOString();
   const year = new Date().getUTCFullYear();
   const countRow = await c.env.DB.prepare('SELECT COUNT(*) as cnt FROM quotes').first<{ cnt: number }>();
@@ -355,7 +370,7 @@ publicRoutes.post('/quotes', async (c) => {
   const insertQuote = async (numberToUse: string) =>
     c.env.DB.prepare(
       `INSERT INTO quotes (
-        quote_number, public_token_hash, status,
+        quote_number, public_token_hash, public_token_enc, status,
         customer_name, customer_email, customer_phone,
         external_model_url, model_repository, model_description,
         materials_json, quantity, dimensions_scale, intended_use,
@@ -366,7 +381,7 @@ publicRoutes.post('/quotes', async (c) => {
         ip_rights_confirmed, policy_accepted, consent_recorded_at,
         ip_hash, admin_notes, created_at, updated_at
       ) VALUES (
-        ?1, ?2, 'quote_requested',
+        ?1, ?2, ?25, 'quote_requested',
         ?3, ?4, ?5,
         ?6, ?7, ?8,
         ?9, ?10, ?11, ?12,
@@ -403,6 +418,7 @@ publicRoutes.post('/quotes', async (c) => {
         estimate ? estimate.depositCents : null,
         now,
         ipH,
+        trackingTokenEnc,
       )
       .run();
 
@@ -441,6 +457,219 @@ publicRoutes.post('/quotes', async (c) => {
   );
 });
 
+publicRoutes.post('/quotes/:token/files', async (c) => {
+  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipH = await hashIp(c.req.raw, ipSalt);
+  const rl = await checkRateLimit(c.env.DB, `file_upload:${ipH}`, 20, 3600);
+  if (!rl.allowed) {
+    return c.json({ error: 'Hourly file upload limit reached. Please try again later.' }, 429);
+  }
+
+  const storage = resolveFileStorage(c.env);
+  if (!storage) {
+    return c.json({ error: 'Direct file storage is not configured on this server yet.' }, 503);
+  }
+
+  const token = c.req.param('token')?.trim();
+  if (!token || token.length < 24 || token.length > 128) {
+    return c.json({ error: 'Invalid tracking link.' }, 404);
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const quote = await c.env.DB.prepare(
+    `SELECT id, quote_number, status, created_at FROM quotes WHERE public_token_hash = ?1`,
+  )
+    .bind(tokenHash)
+    .first<{ id: number; quote_number: string; status: OrderStatus; created_at: string }>();
+
+  if (!quote) {
+    return c.json({ error: 'Quote request not found.' }, 404);
+  }
+
+  const uploadableStatuses: readonly OrderStatus[] = [
+    'quote_requested',
+    'awaiting_review',
+    'awaiting_slicing',
+  ];
+  if (!uploadableStatuses.includes(quote.status)) {
+    return c.json({ error: 'Files can no longer be uploaded to this quote.' }, 409);
+  }
+  const ageMs = Date.now() - Date.parse(quote.created_at);
+  if (Number.isFinite(ageMs) && ageMs > 24 * 60 * 60 * 1000) {
+    return c.json({ error: 'File upload window for this quote request has closed (24 hours).' }, 409);
+  }
+
+  const countRow = await c.env.DB.prepare(
+    `SELECT COUNT(*) as cnt FROM quote_files WHERE quote_id = ?1 AND deleted_at IS NULL`,
+  )
+    .bind(quote.id)
+    .first<{ cnt: number }>();
+  if ((countRow?.cnt ?? 0) >= MAX_FILES_PER_QUOTE) {
+    return c.json({ error: `Maximum of ${MAX_FILES_PER_QUOTE} files per quote reached.` }, 400);
+  }
+
+  let form: FormData;
+  try {
+    form = await c.req.formData();
+  } catch {
+    return c.json({ error: 'Expected multipart/form-data upload.' }, 400);
+  }
+
+  const maybeFile = form.get('file');
+  if (
+    !maybeFile ||
+    typeof maybeFile !== 'object' ||
+    !('arrayBuffer' in maybeFile) ||
+    !('name' in maybeFile)
+  ) {
+    return c.json({ error: 'No model file provided in form field "file".' }, 400);
+  }
+  const file = maybeFile as File;
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return c.json(
+      { error: `File exceeds the ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB upload limit.` },
+      400,
+    );
+  }
+
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const validation = validateUploadedModelFile(file.name, bytes);
+  if (!validation.valid || !validation.fileKind) {
+    return c.json({ error: validation.error ?? 'Invalid model file.' }, 400);
+  }
+
+  let dimensionsJson: string | null = null;
+  let parsedDims: Record<string, unknown> | null = null;
+  const rawDims = form.get('dimensionsJson');
+  if (typeof rawDims === 'string' && rawDims.trim()) {
+    try {
+      const dimsCheck = modelDimensionsSchema.safeParse(JSON.parse(rawDims));
+      if (dimsCheck.success) {
+        dimensionsJson = JSON.stringify(dimsCheck.data);
+        parsedDims = dimsCheck.data;
+      }
+    } catch {
+      // Ignore invalid client-side hint dimensions
+    }
+  }
+
+  let metadata: Record<string, unknown> = {};
+  if (validation.extension === '.3mf') {
+    try {
+      const summary = parseSlicerFile(validation.sanitizedFilename, bytes);
+      metadata = {
+        fileFormat: summary.fileFormat,
+        hasSlicingStats: summary.hasSlicingStats,
+        slicerApp: summary.metadata.slicerApp,
+        slicerVersion: summary.metadata.slicerVersion,
+        printerModel: summary.metadata.printerModel,
+        printSettingsId: summary.metadata.printSettingsId,
+        faceCount: summary.metadata.faceCount,
+        plateCount: summary.plateDetails.length,
+        configuredFilamentCount: summary.metadata.configuredFilaments.length,
+      };
+    } catch {
+      // Keep non-fatal summary empty
+    }
+  }
+
+  const sha256 = await sha256HexBytes(bytes);
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresAtIso = new Date(
+    now.getTime() + FILE_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  const insertRes = await c.env.DB.prepare(
+    `INSERT INTO quote_files (
+      quote_id, original_filename, sanitized_filename, file_ext, file_kind,
+      mime_type, size_bytes, sha256_hex, storage_provider, storage_key,
+      dimensions_json, metadata_json, expires_at, created_at
+    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, ?11, ?12, ?13)`,
+  )
+    .bind(
+      quote.id,
+      file.name.slice(0, 200),
+      validation.sanitizedFilename,
+      validation.extension,
+      validation.fileKind,
+      validation.mimeType,
+      validation.sizeBytes,
+      sha256,
+      storage.provider,
+      dimensionsJson,
+      JSON.stringify(metadata),
+      expiresAtIso,
+      nowIso,
+    )
+    .run();
+
+  const fileId = Number(insertRes.meta.last_row_id);
+  try {
+    const uploaded = await storage.upload({
+      fileIdHint: fileId,
+      filename: validation.sanitizedFilename,
+      mimeType: validation.mimeType,
+      bytes,
+      quoteNumber: quote.quote_number,
+      sha256Hex: sha256,
+    });
+    await c.env.DB.prepare(
+      `UPDATE quote_files SET storage_provider = ?1, storage_key = ?2 WHERE id = ?3`,
+    )
+      .bind(uploaded.storageProvider, uploaded.storageKey, fileId)
+      .run();
+  } catch (err) {
+    await c.env.DB.prepare('DELETE FROM quote_files WHERE id = ?1').bind(fileId).run();
+    throw err;
+  }
+
+  await c.env.DB.prepare(
+    `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, note, created_at)
+     VALUES (?1, ?2, ?2, 'public', ?3, ?4)`,
+  )
+    .bind(
+      quote.id,
+      quote.status,
+      `Uploaded model file: ${validation.sanitizedFilename} (${Math.max(1, Math.round(validation.sizeBytes / 1024))} KB)`,
+      nowIso,
+    )
+    .run();
+
+  await writeAuditLog(c.env.DB, {
+    actorType: 'public',
+    action: 'quote_file_uploaded',
+    entityType: 'quote_file',
+    entityId: String(fileId),
+    details: {
+      quoteNumber: quote.quote_number,
+      filename: validation.sanitizedFilename,
+      fileKind: validation.fileKind,
+      sizeBytes: validation.sizeBytes,
+      storageProvider: storage.provider,
+    },
+    ipHash: ipH,
+  });
+
+  // Never expose internal storageKey or download URL to public callers.
+  return c.json(
+    {
+      file: {
+        id: fileId,
+        originalFilename: validation.sanitizedFilename,
+        fileExt: validation.extension,
+        fileKind: validation.fileKind,
+        sizeBytes: validation.sizeBytes,
+        dimensions: parsedDims,
+        metadata,
+        expiresAt: expiresAtIso,
+        createdAt: nowIso,
+      },
+    },
+    201,
+  );
+});
+
 publicRoutes.get('/quotes/:token', async (c) => {
   const token = c.req.param('token')?.trim();
   if (!token || token.length < 24 || token.length > 128) {
@@ -449,10 +678,12 @@ publicRoutes.get('/quotes/:token', async (c) => {
 
   const tokenHash = await sha256Hex(token);
   const row = await c.env.DB.prepare(
-    `SELECT q.quote_number, q.status, q.customer_name, q.customer_email,
+    `SELECT q.id, q.quote_number, q.status, q.customer_name, q.customer_email,
             q.external_model_url, q.model_repository, q.model_description,
             q.materials_json, q.quantity, q.dimensions_scale, q.intended_use,
             q.quality_requirement, q.is_rush, q.estimate_json,
+            q.approved_quote_json, q.approved_total_cents, q.approved_deposit_cents,
+            q.approved_at, q.quote_expires_at, q.accepted_at,
             q.created_at, q.updated_at, p.version_number as pricing_version_number
      FROM quotes q
      JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
@@ -460,6 +691,7 @@ publicRoutes.get('/quotes/:token', async (c) => {
   )
     .bind(tokenHash)
     .first<{
+      id: number;
       quote_number: string;
       status: OrderStatus;
       customer_name: string;
@@ -474,6 +706,12 @@ publicRoutes.get('/quotes/:token', async (c) => {
       quality_requirement: string;
       is_rush: number;
       estimate_json: string | null;
+      approved_quote_json: string | null;
+      approved_total_cents: number | null;
+      approved_deposit_cents: number | null;
+      approved_at: string | null;
+      quote_expires_at: string | null;
+      accepted_at: string | null;
       created_at: string;
       updated_at: string;
       pricing_version_number: number;
@@ -481,6 +719,47 @@ publicRoutes.get('/quotes/:token', async (c) => {
 
   if (!row) {
     return c.json({ error: 'Quote or order not found.' }, 404);
+  }
+
+  const filesRes = await c.env.DB.prepare(
+    `SELECT id, sanitized_filename, file_ext, file_kind, size_bytes, dimensions_json, metadata_json, expires_at, created_at
+     FROM quote_files
+     WHERE quote_id = ?1 AND deleted_at IS NULL
+     ORDER BY created_at ASC`,
+  )
+    .bind(row.id)
+    .all<{
+      id: number;
+      sanitized_filename: string;
+      file_ext: string;
+      file_kind: string;
+      size_bytes: number;
+      dimensions_json: string | null;
+      metadata_json: string;
+      expires_at: string;
+      created_at: string;
+    }>();
+
+  let depositInstructions: {
+    interacEmail: string;
+    depositCents: number;
+    reference: string;
+    instructions: string;
+  } | null = null;
+  if (row.status === 'awaiting_deposit' && row.approved_deposit_cents !== null) {
+    const settings = await getBusinessSettings(c.env.DB);
+    const amountStr = `$${(row.approved_deposit_cents / 100).toFixed(2)} CAD`;
+    const renderedInstructions = settings.eTransferInstructionsTemplate
+      .replace(/\{\{AMOUNT\}\}/g, amountStr)
+      .replace(/\{\{INTERAC_EMAIL\}\}/g, settings.interacEmail)
+      .replace(/\{\{REFERENCE\}\}/g, row.quote_number);
+    // Strict privacy: never return privatePickupAddress here (releases only at ready_for_pickup in Stage 4).
+    depositInstructions = {
+      interacEmail: settings.interacEmail,
+      depositCents: row.approved_deposit_cents,
+      reference: row.quote_number,
+      instructions: renderedInstructions,
+    };
   }
 
   return c.json({
@@ -500,7 +779,157 @@ publicRoutes.get('/quotes/:token', async (c) => {
     isRush: row.is_rush === 1,
     pricingVersionNumber: row.pricing_version_number,
     estimate: row.estimate_json ? (JSON.parse(row.estimate_json) as QuoteCalculationResult) : null,
+    approvedQuote: row.approved_quote_json
+      ? (JSON.parse(row.approved_quote_json) as QuoteCalculationResult & { publicNote?: string })
+      : null,
+    approvedAt: row.approved_at,
+    quoteExpiresAt: row.quote_expires_at,
+    acceptedAt: row.accepted_at,
+    depositInstructions,
+    // Public file metadata only (never storageKey, sha256, or download URL)
+    files: (filesRes.results ?? []).map((f) => ({
+      id: f.id,
+      originalFilename: f.sanitized_filename,
+      fileExt: f.file_ext,
+      fileKind: f.file_kind,
+      sizeBytes: f.size_bytes,
+      dimensions: f.dimensions_json ? JSON.parse(f.dimensions_json) : null,
+      metadata: JSON.parse(f.metadata_json || '{}'),
+      expiresAt: f.expires_at,
+      createdAt: f.created_at,
+    })),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  });
+});
+
+publicRoutes.post('/quotes/:token/accept', async (c) => {
+  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipH = await hashIp(c.req.raw, ipSalt);
+  const rl = await checkRateLimit(c.env.DB, `quote_accept:${ipH}`, 15, 3600);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many requests. Please wait a moment.' }, 429);
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const parsed = publicQuoteAcceptSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Please confirm acceptance of the reviewed quote and deposit policy.' },
+      400,
+    );
+  }
+
+  const token = c.req.param('token')?.trim();
+  if (!token || token.length < 24 || token.length > 128) {
+    return c.json({ error: 'Invalid tracking link.' }, 404);
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const row = await c.env.DB.prepare(
+    `SELECT id, quote_number, status, approved_quote_json, approved_deposit_cents, quote_expires_at, notes
+     FROM quotes WHERE public_token_hash = ?1`,
+  )
+    .bind(tokenHash)
+    .first<{
+      id: number;
+      quote_number: string;
+      status: OrderStatus;
+      approved_quote_json: string | null;
+      approved_deposit_cents: number | null;
+      quote_expires_at: string | null;
+      notes: string;
+    }>();
+
+  if (!row) {
+    return c.json({ error: 'Quote or order not found.' }, 404);
+  }
+
+  if (row.status !== 'quote_sent' && row.status !== 'awaiting_customer_acceptance') {
+    return c.json({ error: 'This quote is not currently awaiting acceptance.' }, 409);
+  }
+  if (!row.approved_quote_json || row.approved_deposit_cents === null) {
+    return c.json({ error: 'Reviewed quote pricing is not ready yet.' }, 409);
+  }
+  if (row.quote_expires_at && Date.parse(row.quote_expires_at) <= Date.now()) {
+    return c.json({ error: 'This reviewed quote has expired. Please contact us for an updated quote.' }, 409);
+  }
+
+  const nowIso = new Date().toISOString();
+  const approvedObj = JSON.parse(row.approved_quote_json) as QuoteCalculationResult & {
+    publicNote?: string;
+  };
+  const confirmedObj = {
+    ...approvedObj,
+    classification: 'confirmed_order' as const,
+    isBindingQuote: true,
+  };
+
+  const stepEvents: Array<{ from: OrderStatus; to: OrderStatus }> =
+    row.status === 'quote_sent'
+      ? [
+          { from: 'quote_sent', to: 'awaiting_customer_acceptance' },
+          { from: 'awaiting_customer_acceptance', to: 'awaiting_deposit' },
+        ]
+      : [{ from: 'awaiting_customer_acceptance', to: 'awaiting_deposit' }];
+
+  const updatedNotes = parsed.data.customerNote
+    ? `${row.notes ? `${row.notes}\n` : ''}[Acceptance note] ${parsed.data.customerNote}`
+    : row.notes;
+
+  await c.env.DB.prepare(
+    `UPDATE quotes
+     SET status = 'awaiting_deposit',
+         approved_quote_json = ?1,
+         accepted_at = ?2,
+         notes = ?3,
+         updated_at = ?2
+     WHERE id = ?4`,
+  )
+    .bind(JSON.stringify(confirmedObj), nowIso, updatedNotes, row.id)
+    .run();
+
+  for (const ev of stepEvents) {
+    await c.env.DB.prepare(
+      `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, note, created_at)
+       VALUES (?1, ?2, ?3, 'public', 'Customer accepted reviewed quote.', ?4)`,
+    )
+      .bind(row.id, ev.from, ev.to, nowIso)
+      .run();
+  }
+
+  await writeAuditLog(c.env.DB, {
+    actorType: 'public',
+    action: 'quote_accepted',
+    entityType: 'quote',
+    entityId: row.quote_number,
+    details: { depositCents: row.approved_deposit_cents },
+    ipHash: ipH,
+  });
+
+  const settings = await getBusinessSettings(c.env.DB);
+  const amountStr = `$${(row.approved_deposit_cents / 100).toFixed(2)} CAD`;
+  const renderedInstructions = settings.eTransferInstructionsTemplate
+    .replace(/\{\{AMOUNT\}\}/g, amountStr)
+    .replace(/\{\{INTERAC_EMAIL\}\}/g, settings.interacEmail)
+    .replace(/\{\{REFERENCE\}\}/g, row.quote_number);
+  return c.json({
+    ok: true,
+    status: 'awaiting_deposit',
+    customerStatus: toCustomerFriendlyStatus('awaiting_deposit'),
+    acceptedAt: nowIso,
+    approvedQuote: confirmedObj,
+    depositInstructions: {
+      interacEmail: settings.interacEmail,
+      depositCents: row.approved_deposit_cents,
+      reference: row.quote_number,
+      instructions: renderedInstructions,
+    },
   });
 });

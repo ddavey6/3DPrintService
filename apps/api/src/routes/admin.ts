@@ -14,6 +14,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { HonoEnv } from '../types.ts';
 import {
+  decryptToken,
   generateRandomToken,
   hashIp,
   sha256Hex,
@@ -27,6 +28,7 @@ import {
   writeAuditLog,
 } from '../lib/seed.ts';
 import { inventoryRoutes } from './inventory.ts';
+import { workbenchRoutes } from './workbench.ts';
 
 const SESSION_COOKIE_NAME = 'cv3dp_admin_session';
 const SESSION_DURATION_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -225,6 +227,7 @@ adminRoutes.get('/auth/me', requireAdmin, async (c) => {
 // All remaining admin routes require authentication.
 adminRoutes.use('*', requireAdmin);
 adminRoutes.route('/', inventoryRoutes);
+adminRoutes.route('/', workbenchRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
   const [statusCounts, activePricing, printerCountRow, recentQuotes, spoolStats, resCountRow, lowStockRows] =
@@ -429,21 +432,69 @@ adminRoutes.get('/quotes/:id', async (c) => {
     return c.json({ error: 'Quote not found.' }, 404);
   }
 
-  const events = await c.env.DB.prepare(
-    `SELECT id, from_status, to_status, actor_type, note, created_at
-     FROM quote_events
-     WHERE quote_id = ?1
-     ORDER BY created_at DESC`,
-  )
-    .bind(id)
-    .all<{
-      id: number;
-      from_status: string | null;
-      to_status: string;
-      actor_type: string;
-      note: string;
-      created_at: string;
-    }>();
+  const [events, filesRes, importsRes] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, from_status, to_status, actor_type, note, created_at
+       FROM quote_events
+       WHERE quote_id = ?1
+       ORDER BY created_at DESC`,
+    )
+      .bind(id)
+      .all<{
+        id: number;
+        from_status: string | null;
+        to_status: string;
+        actor_type: string;
+        note: string;
+        created_at: string;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT id, original_filename, sanitized_filename, file_ext, file_kind, size_bytes,
+              sha256_hex, storage_provider, dimensions_json, metadata_json, expires_at, created_at
+       FROM quote_files
+       WHERE quote_id = ?1 AND deleted_at IS NULL
+       ORDER BY created_at ASC`,
+    )
+      .bind(id)
+      .all<{
+        id: number;
+        original_filename: string;
+        sanitized_filename: string;
+        file_ext: string;
+        file_kind: string;
+        size_bytes: number;
+        sha256_hex: string;
+        storage_provider: string;
+        dimensions_json: string | null;
+        metadata_json: string;
+        expires_at: string;
+        created_at: string;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT id, source_type, filename, confidence, extracted_summary_json, warnings_json, created_at
+       FROM slicer_imports
+       WHERE quote_id = ?1
+       ORDER BY created_at DESC
+       LIMIT 20`,
+    )
+      .bind(id)
+      .all<{
+        id: number;
+        source_type: string;
+        filename: string;
+        confidence: number | null;
+        extracted_summary_json: string;
+        warnings_json: string;
+        created_at: string;
+      }>(),
+  ]);
+
+  let customerTrackingPath: string | null = null;
+  if (typeof row.public_token_enc === 'string' && row.public_token_enc) {
+    const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+    const decrypted = await decryptToken(row.public_token_enc, ipSalt);
+    if (decrypted) customerTrackingPath = `/track/${decrypted}`;
+  }
 
   return c.json({
     quote: {
@@ -470,6 +521,13 @@ adminRoutes.get('/quotes/:id', async (c) => {
       pricingVersionNumber: row.pricing_version_number,
       pricingSnapshot: JSON.parse(String(row.pricing_snapshot_json)) as PricingRules,
       estimate: row.estimate_json ? (JSON.parse(String(row.estimate_json)) as QuoteCalculationResult) : null,
+      reviewedInput: row.reviewed_input_json ? JSON.parse(String(row.reviewed_input_json)) : null,
+      approvedQuote: row.approved_quote_json ? JSON.parse(String(row.approved_quote_json)) : null,
+      approvedAt: row.approved_at ?? null,
+      quoteExpiresAt: row.quote_expires_at ?? null,
+      acceptedAt: row.accepted_at ?? null,
+      assignedPrinterId: row.assigned_printer_id ?? null,
+      customerTrackingPath,
       adminNotes: row.admin_notes,
       ipRightsConfirmed: row.ip_rights_confirmed === 1,
       policyAccepted: row.policy_accepted === 1,
@@ -477,6 +535,29 @@ adminRoutes.get('/quotes/:id', async (c) => {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     },
+    files: (filesRes.results ?? []).map((f) => ({
+      id: f.id,
+      originalFilename: f.original_filename,
+      sanitizedFilename: f.sanitized_filename,
+      fileExt: f.file_ext,
+      fileKind: f.file_kind,
+      sizeBytes: f.size_bytes,
+      sha256Hex: f.sha256_hex,
+      storageProvider: f.storage_provider,
+      dimensions: f.dimensions_json ? JSON.parse(f.dimensions_json) : null,
+      metadata: JSON.parse(f.metadata_json || '{}'),
+      expiresAt: f.expires_at,
+      createdAt: f.created_at,
+    })),
+    slicerImports: (importsRes.results ?? []).map((si) => ({
+      id: si.id,
+      sourceType: si.source_type,
+      filename: si.filename,
+      confidence: si.confidence,
+      extractedSummary: JSON.parse(si.extracted_summary_json || '{}'),
+      warnings: JSON.parse(si.warnings_json || '[]'),
+      createdAt: si.created_at,
+    })),
     events: (events.results ?? []).map((ev) => ({
       id: ev.id,
       fromStatus: ev.from_status,

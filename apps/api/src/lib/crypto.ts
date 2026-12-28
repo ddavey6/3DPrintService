@@ -59,6 +59,58 @@ export async function sha256Hex(input: string): Promise<string> {
   return bytesToHex(new Uint8Array(digest));
 }
 
+function toArrayBufferBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+  const copy = new Uint8Array(new ArrayBuffer(bytes.byteLength));
+  copy.set(bytes);
+  return copy;
+}
+
+export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', toArrayBufferBytes(bytes));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+function base64UrlDecodeToBytes(encoded: string): Uint8Array<ArrayBuffer> {
+  const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((encoded.length + 3) % 4);
+  return base64ToBytes(padded);
+}
+
+async function deriveAesKey(secret: string): Promise<CryptoKey> {
+  const keyDigest = await crypto.subtle.digest('SHA-256', encoder.encode(`cv3dp-aes:${secret}`));
+  return crypto.subtle.importKey('raw', keyDigest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+export async function encryptToken(plaintext: string, secret: string): Promise<string> {
+  const key = await deriveAesKey(secret);
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  crypto.getRandomValues(iv);
+  const cipher = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv },
+    key,
+    encoder.encode(plaintext),
+  );
+  const cipherBytes = new Uint8Array(cipher);
+  const combined = new Uint8Array(new ArrayBuffer(iv.byteLength + cipherBytes.byteLength));
+  combined.set(iv, 0);
+  combined.set(cipherBytes, iv.byteLength);
+  return base64UrlEncode(combined);
+}
+
+export async function decryptToken(encoded: string, secret: string): Promise<string | null> {
+  if (!encoded) return null;
+  try {
+    const combined = base64UrlDecodeToBytes(encoded);
+    if (combined.byteLength <= 12) return null;
+    const iv = toArrayBufferBytes(combined.subarray(0, 12));
+    const cipherBytes = toArrayBufferBytes(combined.subarray(12));
+    const key = await deriveAesKey(secret);
+    const plainBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, cipherBytes);
+    return new TextDecoder().decode(plainBuf);
+  } catch {
+    return null;
+  }
+}
+
 export async function hashPassword(password: string): Promise<string> {
   const salt = new Uint8Array(SALT_LENGTH_BYTES);
   crypto.getRandomValues(salt);
