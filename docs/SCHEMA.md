@@ -66,6 +66,10 @@ Migrations live in `apps/api/migrations/` and run in sorted order.
 | `printer_telemetry_snapshots` | Dedupe & telemetry history ring | Stores `printer_id` (FK cascade), `event_hash` (60s duplicate suppression for live MQTT packets), `gcode_state`, `is_simulated`, `summary_json`, `reported_at`, `created_at`. Pruned to latest 50 rows per printer. |
 | `print_jobs` | Print job lifecycle & reconciliation ledger | Unique `external_job_key`, `printer_id`, nullable `quote_id`, `subtask_name`, `job_type` (`unclassified`, `business`, `personal`, `failed`), `gcode_state`, progress, estimated/actual/wasted grams, duration minutes, `ams_mapping_json`, `is_simulated`, `filament_reconciled`, `hours_recorded` (idempotent operating-hour guard), `spool_id`, `deduction_skipped_reason`, notes, timestamps. |
 
-## Planned Future Tables (Stage 6)
+## Migration `0007_stage6_finance_reports.sql` (Stage 6)
 
-- **Stage 6:** `expenses`, `labour_logs`, `maintenance_logs`
+| Table | Purpose | Key Design Notes |
+|---|---|---|
+| `expenses` | Business expense ledger | Tracks `expense_date`, `category` (10 categories), `vendor`, `description`, `amount_cents`, `tax_cents`, `currency` (`CAD`), `payment_method`, optional links to `printer_id` / `quote_id` / `spool_id`, `receipt_reference`, `is_deductible`, `notes`, timestamps. Indexed by date, category+date, and printer. |
+| `maintenance_logs` | Printer service & repair logs | Linked to `printers` (`ON DELETE CASCADE`) and optionally to one auto-created `expenses` row (`expense_id`, `ON DELETE SET NULL`) to prevent duplicate expense entry. Tracks `performed_at`, `component_type` (nozzle, hotend, build plate, extruder, PTFE, lubrication, AMS, belt/motion, fan), `title`, `cost_cents`, `printer_hours_at_service`, `notes`. |
+| `labour_logs` | Hands-on owner time ledger | Tracks optional `quote_id` / `printer_id`, `work_date`, `task_type` (file review, slicing, customer comms, prep, support removal, finishing, QC, pickup), `minutes`, `hourly_rate_cents`, `cost_cents` (`0` when `is_personal = 1`), `is_personal`, `notes`. |
