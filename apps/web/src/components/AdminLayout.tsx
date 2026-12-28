@@ -1,24 +1,42 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { api, type AdminUser } from '../api/client.ts';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
+import {
+  BrandMark,
+  IconCatalogue,
+  IconHome,
+  IconMore,
+  IconPrinter,
+  IconQuotes,
+  IconSettings,
+  IconSpool,
+  IconTag,
+} from './Icons.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 
-const ADMIN_DESKTOP_NAV = [
-  { to: '/admin', label: 'Dashboard', end: true },
-  { to: '/admin/quotes', label: 'Quotes', end: false },
-  { to: '/admin/inventory', label: 'Inventory', end: false },
-  { to: '/admin/catalogue', label: 'Catalogue', end: false },
-  { to: '/admin/pricing', label: 'Pricing', end: false },
-  { to: '/admin/printers', label: 'Printers', end: false },
-  { to: '/admin/settings', label: 'Settings', end: false },
+type NavEntry = {
+  to: string;
+  label: string;
+  end: boolean;
+  Icon: ComponentType<{ size?: number }>;
+};
+
+const ADMIN_DESKTOP_NAV: NavEntry[] = [
+  { to: '/admin', label: 'Dashboard', end: true, Icon: IconHome },
+  { to: '/admin/quotes', label: 'Quotes', end: false, Icon: IconQuotes },
+  { to: '/admin/inventory', label: 'Inventory', end: false, Icon: IconSpool },
+  { to: '/admin/catalogue', label: 'Catalogue', end: false, Icon: IconCatalogue },
+  { to: '/admin/pricing', label: 'Pricing', end: false, Icon: IconTag },
+  { to: '/admin/printers', label: 'Printers', end: false, Icon: IconPrinter },
+  { to: '/admin/settings', label: 'Settings', end: false, Icon: IconSettings },
 ];
 
-const ADMIN_MOBILE_PRIMARY = [
-  { to: '/admin', label: 'Home', end: true },
-  { to: '/admin/quotes', label: 'Quotes', end: false },
-  { to: '/admin/inventory', label: 'Inventory', end: false },
-  { to: '/admin/pricing', label: 'Pricing', end: false },
+const ADMIN_MOBILE_PRIMARY: NavEntry[] = [
+  { to: '/admin', label: 'Home', end: true, Icon: IconHome },
+  { to: '/admin/quotes', label: 'Quotes', end: false, Icon: IconQuotes },
+  { to: '/admin/inventory', label: 'Inventory', end: false, Icon: IconSpool },
+  { to: '/admin/pricing', label: 'Pricing', end: false, Icon: IconTag },
 ];
 
 export function AdminLayout({ children }: { children: ReactNode }) {
@@ -78,28 +96,29 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       <aside className="admin-sidebar" aria-label="Admin sidebar">
         <div className="stack-sm">
           <Link to="/" className="brand-link">
-            <span className="brand-mark" aria-hidden="true">CV</span>
+            <BrandMark size={34} />
             <span>Admin</span>
           </Link>
           <p className="xsmall soft">{config.business.businessName}</p>
         </div>
 
         <nav className="admin-nav-list" aria-label="Admin navigation">
-          {ADMIN_DESKTOP_NAV.map((item) => (
+          {ADMIN_DESKTOP_NAV.map(({ to, label, end, Icon }) => (
             <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
+              key={to}
+              to={to}
+              end={end}
               className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
             >
-              {item.label}
+              <Icon size={17} />
+              <span>{label}</span>
             </NavLink>
           ))}
         </nav>
 
         <div className="stack-sm" style={{ marginTop: 'auto' }}>
           <div className="xsmall muted">{user.email}</div>
-          <div className="row">
+          <div className="row" style={{ gap: '8px' }}>
             <ThemeToggle />
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout} style={{ flex: 1 }}>
               Sign Out
@@ -113,7 +132,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
 
       <header className="admin-topbar">
         <Link to="/admin" className="brand-link">
-          <span className="brand-mark" aria-hidden="true">CV</span>
+          <BrandMark size={30} />
           <span>Admin</span>
         </Link>
         <div className="row" style={{ gap: '8px' }}>
@@ -127,14 +146,15 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       <main className="admin-content">{children}</main>
 
       <nav className="admin-bottom-nav" aria-label="Admin mobile navigation">
-        {ADMIN_MOBILE_PRIMARY.map((item) => (
+        {ADMIN_MOBILE_PRIMARY.map(({ to, label, end, Icon }) => (
           <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.end}
+            key={to}
+            to={to}
+            end={end}
             className={({ isActive }) => `admin-bottom-link${isActive ? ' active' : ''}`}
           >
-            <span>{item.label}</span>
+            <Icon size={19} />
+            <span>{label}</span>
           </NavLink>
         ))}
         <button
@@ -143,6 +163,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           onClick={() => setMoreOpen(true)}
           aria-expanded={moreOpen}
         >
+          <IconMore size={19} />
           <span>More</span>
         </button>
       </nav>
@@ -166,12 +187,15 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             </div>
             <div className="bottom-sheet-nav">
               <Link to="/admin/catalogue" className="btn btn-secondary">
+                <IconCatalogue size={17} />
                 Filament Catalogue
               </Link>
               <Link to="/admin/printers" className="btn btn-secondary">
+                <IconPrinter size={17} />
                 Printers
               </Link>
               <Link to="/admin/settings" className="btn btn-secondary">
+                <IconSettings size={17} />
                 Business Settings
               </Link>
               <Link to="/" className="btn btn-ghost">

@@ -215,7 +215,10 @@ export function EstimatePage() {
           {plates.map((plate, pIdx) => (
             <div key={plate.id} className="plate-box stack">
               <div className="row-between">
-                <h3>{plate.name || `Plate ${pIdx + 1}`}</h3>
+                <div className="section-step-head">
+                  <span className="step-badge step-badge-1">{pIdx + 1}</span>
+                  <h3>{plate.name || `Plate ${pIdx + 1}`}</h3>
+                </div>
                 {plates.length > 1 && (
                   <button
                     type="button"

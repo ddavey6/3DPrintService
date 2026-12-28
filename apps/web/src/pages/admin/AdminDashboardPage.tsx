@@ -3,6 +3,12 @@ import { SPOOL_LOCATION_LABELS, formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
 import { api, type AdminDashboardResponse } from '../../api/client.ts';
 import { ColourSwatch } from '../../components/ColourSwatch.tsx';
+import {
+  IconAlert,
+  IconLayers,
+  IconQuotes,
+  IconSpool,
+} from '../../components/Icons.tsx';
 
 export function AdminDashboardPage() {
   const [data, setData] = useState<AdminDashboardResponse | null>(null);
@@ -36,25 +42,37 @@ export function AdminDashboardPage() {
       </div>
 
       <div className="grid-4">
-        <div className="panel">
-          <div className="xsmall muted">New Requests</div>
+        <div className="panel kpi-card card-hover">
+          <div className="kpi-head">
+            <span className="xsmall muted" style={{ fontWeight: 600 }}>New Requests</span>
+            <span className="kpi-icon kpi-icon-teal"><IconQuotes size={17} /></span>
+          </div>
           <div className="stat-value">{data.counts.newRequests}</div>
         </div>
-        <div className="panel">
-          <div className="xsmall muted">Active Spools</div>
+        <div className="panel kpi-card card-hover">
+          <div className="kpi-head">
+            <span className="xsmall muted" style={{ fontWeight: 600 }}>Active Spools</span>
+            <span className="kpi-icon kpi-icon-sky"><IconSpool size={17} /></span>
+          </div>
           <div className="stat-value">{data.counts.activeSpoolCount}</div>
           <div className="xsmall soft mono">
             {data.counts.totalPhysicalGrams} g on hand
           </div>
         </div>
-        <div className="panel">
-          <div className="xsmall muted">Low-Stock Alerts</div>
+        <div className="panel kpi-card card-hover">
+          <div className="kpi-head">
+            <span className="xsmall muted" style={{ fontWeight: 600 }}>Low-Stock Alerts</span>
+            <span className="kpi-icon kpi-icon-coral"><IconAlert size={17} /></span>
+          </div>
           <div className="stat-value" style={{ color: data.counts.lowStockCount > 0 ? 'var(--color-copper)' : undefined }}>
             {data.counts.lowStockCount}
           </div>
         </div>
-        <div className="panel">
-          <div className="xsmall muted">Active Reservations</div>
+        <div className="panel kpi-card card-hover">
+          <div className="kpi-head">
+            <span className="xsmall muted" style={{ fontWeight: 600 }}>Active Reservations</span>
+            <span className="kpi-icon kpi-icon-emerald"><IconLayers size={17} /></span>
+          </div>
           <div className="stat-value">{data.counts.activeReservationCount}</div>
           <div className="xsmall soft mono">
             {data.counts.totalReservedGrams} g held
@@ -80,7 +98,7 @@ export function AdminDashboardPage() {
               >
                 <div className="row-between">
                   <div className="row" style={{ gap: '10px' }}>
-                    <ColourSwatch hex={s.swatchHex} size={22} />
+                    <ColourSwatch hex={s.swatchHex} size={26} />
                     <div>
                       <strong className="small">
                         {s.materialCode.replace(/_/g, ' ')} — {s.colourName}
@@ -133,7 +151,7 @@ export function AdminDashboardPage() {
                   </span>
                 </div>
                 <div className="xsmall soft">
-                  {q.modelRepository || 'Description only'} · Pricing v{q.pricingVersionNumber}
+                  {q.modelRepository || 'Uploaded / description'} · Pricing v{q.pricingVersionNumber}
                 </div>
               </Link>
             ))}
@@ -141,8 +159,8 @@ export function AdminDashboardPage() {
         )}
       </div>
 
-      <div className="callout small muted">
-        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured. Next up: Stage 3 adds Google Drive file uploads, 3D model preview, sliced <code>.gcode.3mf</code> import, and screenshot OCR.
+      <div className="callout callout-info small">
+        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured. Private model uploads, 3D preview, sliced <code>.gcode.3mf</code> import, and screenshot OCR are active. Next up: Stage 4 adds order workflow, Interac e-Transfer payment tracking, pickup release, and notifications.
       </div>
     </div>
   );

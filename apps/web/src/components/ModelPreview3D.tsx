@@ -58,11 +58,11 @@ function parseModelObject(
   buffer: ArrayBuffer,
   swatchHex: string,
 ): THREE.Object3D {
-  const matColor = /^#[0-9a-fA-F]{6}$/.test(swatchHex) ? swatchHex : '#0e6b5b';
+  const matColor = /^#[0-9a-fA-F]{6}$/.test(swatchHex) ? swatchHex : '#0ea5a4';
   const defaultMat = new THREE.MeshStandardMaterial({
     color: matColor,
-    roughness: 0.42,
-    metalness: 0.08,
+    roughness: 0.4,
+    metalness: 0.06,
   });
 
   if (ext === '.stl') {
@@ -114,7 +114,7 @@ export function ModelPreview3D({
   file,
   bytes,
   filename,
-  swatchHex = '#0e6b5b',
+  swatchHex = '#0ea5a4',
   onDimensionsMeasured,
   onApplyScaleText,
 }: ModelPreview3DProps) {
@@ -244,14 +244,14 @@ export function ModelPreview3D({
 
         scene = new THREE.Scene();
         const isDark = document.documentElement.dataset.theme === 'dark';
-        scene.background = new THREE.Color(isDark ? '#151918' : '#f1f3f1');
+        scene.background = new THREE.Color(isDark ? '#111d27' : '#eef6fa');
 
-        const hemi = new THREE.HemisphereLight('#ffffff', isDark ? '#2a302e' : '#cdd5d1', 1.15);
+        const hemi = new THREE.HemisphereLight('#ffffff', isDark ? '#243544' : '#dbeafe', 1.25);
         scene.add(hemi);
-        const dir1 = new THREE.DirectionalLight('#ffffff', 1.1);
+        const dir1 = new THREE.DirectionalLight('#ffffff', 1.15);
         dir1.position.set(140, 220, 160);
         scene.add(dir1);
-        const dir2 = new THREE.DirectionalLight('#d8e7e4', 0.45);
+        const dir2 = new THREE.DirectionalLight(isDark ? '#bae6fd' : '#e0f2fe', 0.55);
         dir2.position.set(-140, 90, -120);
         scene.add(dir2);
 
@@ -260,8 +260,8 @@ export function ModelPreview3D({
         const grid = new THREE.GridHelper(
           gridSize,
           16,
-          isDark ? '#3a4a45' : '#9ab0a9',
-          isDark ? '#232a28' : '#dde3e0',
+          isDark ? '#2b4255' : '#94b8c8',
+          isDark ? '#1a2a38' : '#d8e7ef',
         );
         grid.position.y = -0.1;
         scene.add(grid);

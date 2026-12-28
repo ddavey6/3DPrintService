@@ -1,6 +1,15 @@
 import { formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
+import {
+  IconClock,
+  IconExternal,
+  IconMapPin,
+  IconShield,
+  IconSpark,
+} from '../components/Icons.tsx';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
+
+const MATERIAL_ACCENT_DOTS = ['#0d8a82', '#0284c7', '#ea6337', '#059669', '#38bdf8', '#d97706'];
 
 export function HomePage() {
   const { config } = usePublicConfig();
@@ -9,75 +18,116 @@ export function HomePage() {
 
   return (
     <div>
-      <section className="hero">
-        <div>
-          <p className="hero-eyebrow">{business.publicPickupArea} · Local Pickup Only</p>
-          <h1>Custom 3D Printing for the Comox Valley</h1>
-          <p className="hero-lead">{business.tagline}</p>
-          <div className="hero-actions">
-            <Link to="/estimate" className="btn btn-primary">
-              Get an Instant Estimate
-            </Link>
-            <Link to="/quote" className="btn btn-secondary">
-              Request a Quote
-            </Link>
-            <Link to="/track" className="btn btn-ghost">
-              Track Order
-            </Link>
+      <section className="hero-band">
+        <div className="hero">
+          <div>
+            <p className="hero-eyebrow">
+              <IconMapPin size={15} />
+              <span>{business.publicPickupArea} · Local Pickup Only</span>
+            </p>
+            <h1>Custom 3D Printing for the Comox Valley</h1>
+            <p className="hero-lead">{business.tagline}</p>
+            <div className="hero-actions">
+              <Link to="/estimate" className="btn btn-primary">
+                Get an Instant Estimate
+              </Link>
+              <Link to="/quote" className="btn btn-secondary">
+                Request a Quote
+              </Link>
+              <Link to="/track" className="btn btn-ghost">
+                Track Order
+              </Link>
+            </div>
+
+            <div className="trust-strip" aria-label="Service highlights">
+              <span className="trust-item">
+                <IconSpark size={16} />
+                Free model review
+              </span>
+              <span className="trust-item">
+                <IconClock size={16} />
+                {pricing.rules.inStockMinDays}–{pricing.rules.inStockMaxDays} business days
+              </span>
+              <span className="trust-item">
+                <IconShield size={16} />
+                Private files &amp; local pickup
+              </span>
+            </div>
+          </div>
+
+          <div className="hero-visual-col">
+            <div className="hero-visual-frame">
+              <img
+                src="/hero-studio.webp"
+                alt="Sunlit workbench with colourful 3D-printed geometric decor, clips, and filament spools in ocean teal, coral, and sky blue"
+                className="hero-visual-img"
+                width={1200}
+                height={900}
+              />
+            </div>
+
+            <aside className="hero-specs" aria-label="Quick pricing and studio rates">
+              <div className="row-between">
+                <span className="small" style={{ fontWeight: 700 }}>Straightforward CAD Pricing</span>
+                <span className="badge badge-sky">No hidden fees</span>
+              </div>
+              <div className="hero-rate-grid">
+                <div className="hero-rate-item">
+                  <span className="hero-rate-label">PLA / PETG</span>
+                  <span className="hero-rate-value">
+                    {formatCad(pricing.rules.materials[0]?.ratePer100gCents ?? 1200)}/100g
+                  </span>
+                </div>
+                <div className="hero-rate-item">
+                  <span className="hero-rate-label">Machine time</span>
+                  <span className="hero-rate-value">
+                    {formatCad(pricing.rules.machineHourRateCents)}/hr
+                  </span>
+                </div>
+                <div className="hero-rate-item">
+                  <span className="hero-rate-label">Minimum order</span>
+                  <span className="hero-rate-value">
+                    {formatCad(pricing.rules.minimumOrderCents)}
+                  </span>
+                </div>
+                <div className="hero-rate-item">
+                  <span className="hero-rate-label">Deposit</span>
+                  <span className="hero-rate-value">
+                    {pricing.rules.standardDepositPercent}% or {formatCad(pricing.rules.standardDepositMinCents)}
+                  </span>
+                </div>
+                <div className="hero-rate-item">
+                  <span className="hero-rate-label">Local pickup</span>
+                  <span className="hero-rate-value" style={{ color: 'var(--color-accent)' }}>
+                    Free
+                  </span>
+                </div>
+                <div className="hero-rate-item">
+                  <span className="hero-rate-label">In-stock turnaround</span>
+                  <span className="hero-rate-value">
+                    {pricing.rules.inStockMinDays}–{pricing.rules.inStockMaxDays} days
+                  </span>
+                </div>
+              </div>
+            </aside>
           </div>
         </div>
-
-        <aside className="hero-specs" aria-label="Quick pricing and studio specs">
-          <h3>Straightforward CAD Pricing</h3>
-          <ul className="spec-list">
-            <li>
-              <span className="spec-label">Standard PLA / PETG</span>
-              <span className="spec-value">
-                {formatCad(pricing.rules.materials[0]?.ratePer100gCents ?? 1200)} / 100g
-              </span>
-            </li>
-            <li>
-              <span className="spec-label">Machine time</span>
-              <span className="spec-value">{formatCad(pricing.rules.machineHourRateCents)} / hr</span>
-            </li>
-            <li>
-              <span className="spec-label">Minimum order</span>
-              <span className="spec-value">{formatCad(pricing.rules.minimumOrderCents)}</span>
-            </li>
-            <li>
-              <span className="spec-label">Standard deposit</span>
-              <span className="spec-value">
-                {pricing.rules.standardDepositPercent}% or {formatCad(pricing.rules.standardDepositMinCents)}
-              </span>
-            </li>
-            <li>
-              <span className="spec-label">Quotes &amp; local pickup</span>
-              <span className="spec-value">Free</span>
-            </li>
-            <li>
-              <span className="spec-label">Typical in-stock turnaround</span>
-              <span className="spec-value">
-                {pricing.rules.inStockMinDays}–{pricing.rules.inStockMaxDays} bus. days
-              </span>
-            </li>
-          </ul>
-        </aside>
       </section>
 
       <section className="section">
         <div className="section-header">
           <h2>How It Works</h2>
           <p className="muted">
-            No customer account required. Find a model, request a reviewed quote, send an e-Transfer deposit, and pick up in Courtenay.
+            No customer account required. Pick a model, get a clear CAD quote, send an e-Transfer deposit, and pick up in Courtenay.
           </p>
         </div>
 
         <div className="grid-steps">
-          <div className="panel">
-            <div className="step-num">01</div>
-            <h3>Find a Model</h3>
+          <div className="panel step-card card-hover">
+            <div className="step-badge step-badge-1">01</div>
+            <h3>Find or Upload a Model</h3>
             <p className="small muted" style={{ marginTop: '8px' }}>
-              Browse free 3D designs online and copy the model link (direct file upload is coming in Stage 3).
+              Upload <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> files for an instant 3D preview, or paste a link from a library below.
             </p>
             <div className="repo-links">
               <a
@@ -87,6 +137,7 @@ export function HomePage() {
                 className="repo-link"
               >
                 MakerWorld
+                <IconExternal size={12} />
               </a>
               <a
                 href="https://www.printables.com"
@@ -95,6 +146,7 @@ export function HomePage() {
                 className="repo-link"
               >
                 Printables
+                <IconExternal size={12} />
               </a>
               <a
                 href="https://www.thingiverse.com"
@@ -103,31 +155,32 @@ export function HomePage() {
                 className="repo-link"
               >
                 Thingiverse
+                <IconExternal size={12} />
               </a>
             </div>
           </div>
 
-          <div className="panel">
-            <div className="step-num">02</div>
+          <div className="panel step-card card-hover">
+            <div className="step-badge step-badge-2">02</div>
             <h3>Estimate &amp; Submit</h3>
             <p className="small muted" style={{ marginTop: '8px' }}>
-              Use the instant calculator if you know grams and print time, or send us the link and we will slice it in Bambu Studio for a free exact quote.
+              Use the instant calculator if you know grams and print time, or send us your model and we will slice it in Bambu Studio for a free exact quote.
             </p>
           </div>
 
-          <div className="panel">
-            <div className="step-num">03</div>
+          <div className="panel step-card card-hover">
+            <div className="step-badge step-badge-3">03</div>
             <h3>Confirm &amp; Deposit</h3>
             <p className="small muted" style={{ marginTop: '8px' }}>
-              Approve your reviewed quote and send the deposit via Interac e-Transfer. Production starts once the deposit is confirmed.
+              Approve your reviewed quote and send the deposit via Interac e-Transfer. Production begins as soon as the deposit is confirmed.
             </p>
           </div>
 
-          <div className="panel">
-            <div className="step-num">04</div>
+          <div className="panel step-card card-hover">
+            <div className="step-badge step-badge-4">04</div>
             <h3>Courtenay Pickup</h3>
             <p className="small muted" style={{ marginTop: '8px' }}>
-              Track progress with your private link. Exact pickup instructions are shared once your finished print passes inspection. No shipping offered.
+              Follow progress with your private link. Exact pickup instructions are shared once your print passes inspection. No shipping offered.
             </p>
           </div>
         </div>
@@ -145,15 +198,22 @@ export function HomePage() {
         </div>
 
         <div className="grid-3">
-          {featuredMaterials.map((m) => (
-            <div key={m.code} className="panel stack-sm">
-              <div className="row-between">
-                <h3>{m.name}</h3>
-                {m.requiresEnclosure && <span className="badge">Enclosed</span>}
+          {featuredMaterials.map((m, idx) => (
+            <div key={m.code} className="panel card-hover stack-sm">
+              <div className="row-between" style={{ flexWrap: 'nowrap' }}>
+                <div className="row" style={{ gap: '9px', flexWrap: 'nowrap', minWidth: 0 }}>
+                  <span
+                    className="mat-dot"
+                    style={{ background: MATERIAL_ACCENT_DOTS[idx % MATERIAL_ACCENT_DOTS.length] }}
+                    aria-hidden="true"
+                  />
+                  <h3>{m.name}</h3>
+                </div>
+                {m.requiresEnclosure && <span className="badge badge-sky">Enclosed</span>}
               </div>
               <div className="material-card-rate">
                 {formatCad(m.ratePer100gCents)}{' '}
-                <span className="xsmall muted" style={{ fontWeight: 500 }}>
+                <span className="xsmall muted" style={{ fontWeight: 500, fontFamily: 'var(--font-sans)' }}>
                   / 100g
                 </span>
               </div>
@@ -173,10 +233,10 @@ export function HomePage() {
 
         <div className="grid-2">
           {printers.map((p) => (
-            <div key={p.code} className="panel stack-sm">
+            <div key={p.code} className="panel card-hover stack-sm">
               <div className="row-between">
                 <h3>{p.name}</h3>
-                <span className={`badge ${p.isEnclosed ? 'badge-accent' : ''}`}>
+                <span className={`badge ${p.isEnclosed ? 'badge-accent' : 'badge-sky'}`}>
                   {p.isEnclosed ? 'Enclosed · Heated Chamber' : 'Open Frame'}
                 </span>
               </div>
@@ -200,18 +260,19 @@ export function HomePage() {
       </section>
 
       <section className="section-tight">
-        <div className="panel panel-lg row-between">
+        <div className="cta-band">
           <div className="stack-sm">
             <h2>Ready to price a part?</h2>
-            <p className="muted">
-              Quotes are always free. Check our <Link to="/policies">deposit, refund &amp; Courtenay pickup policies</Link> anytime.
+            <p>
+              Quotes are always free. Check our{' '}
+              <Link to="/policies">deposit, refund &amp; Courtenay pickup policies</Link> anytime.
             </p>
           </div>
           <div className="row">
-            <Link to="/estimate" className="btn btn-secondary">
+            <Link to="/estimate" className="btn btn-glass">
               Instant Estimate
             </Link>
-            <Link to="/quote" className="btn btn-primary">
+            <Link to="/quote" className="btn btn-white">
               Request a Quote
             </Link>
           </div>

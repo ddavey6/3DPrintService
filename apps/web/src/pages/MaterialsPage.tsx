@@ -180,18 +180,18 @@ export function MaterialsPage() {
                   productId: String(item.id),
                 });
                 return (
-                  <article key={item.id} className="panel stack-sm">
+                  <article key={item.id} className="panel card-hover stack-sm">
                     <div className="row-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
-                      <div className="row" style={{ gap: '10px', flexWrap: 'nowrap', minWidth: 0 }}>
+                      <div className="row" style={{ gap: '12px', flexWrap: 'nowrap', minWidth: 0 }}>
                         <ColourSwatch
                           hex={item.swatchHex}
                           hexes={item.swatchHexes}
-                          size={28}
+                          size={40}
                           translucent={item.materialCode === 'PETG_TRANSLUCENT'}
                           label={item.colourName}
                         />
                         <div style={{ minWidth: 0 }}>
-                          <h3 style={{ fontSize: '0.98rem' }}>{item.colourName}</h3>
+                          <h3 style={{ fontSize: '1rem' }}>{item.colourName}</h3>
                           <div className="xsmall muted">
                             {item.manufacturer} · {item.materialName}
                           </div>
@@ -202,9 +202,10 @@ export function MaterialsPage() {
                       </span>
                     </div>
 
-                    <div className="row-between small">
-                      <span className="mono" style={{ fontWeight: 700 }}>
-                        {formatCad(item.ratePer100gCents)} / 100g
+                    <div className="row-between small" style={{ marginTop: '4px' }}>
+                      <span className="mono" style={{ fontWeight: 700, color: 'var(--color-accent)' }}>
+                        {formatCad(item.ratePer100gCents)}{' '}
+                        <span className="xsmall muted" style={{ fontWeight: 500, fontFamily: 'var(--font-sans)' }}>/ 100g</span>
                       </span>
                       <span className="xsmall soft">
                         {item.turnaroundMinDays}–{item.turnaroundMaxDays} bus. days

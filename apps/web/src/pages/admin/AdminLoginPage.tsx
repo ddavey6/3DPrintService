@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../../api/client.ts';
-import { usePublicConfig } from '../../context/ConfigContext.tsx';
+import { BrandMark } from '../../components/Icons.tsx';
 import { ThemeToggle } from '../../components/ThemeToggle.tsx';
+import { usePublicConfig } from '../../context/ConfigContext.tsx';
 
 export function AdminLoginPage() {
   const { config } = usePublicConfig();
@@ -31,7 +32,7 @@ export function AdminLoginPage() {
       <div className="panel panel-lg auth-card stack">
         <div className="row-between">
           <Link to="/" className="brand-link">
-            <span className="brand-mark" aria-hidden="true">CV</span>
+            <BrandMark size={34} />
             <span>{config.business.businessName}</span>
           </Link>
           <ThemeToggle />

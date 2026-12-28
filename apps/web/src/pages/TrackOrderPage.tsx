@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { formatCad, formatDuration } from '@cv3dp/core';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type TrackedQuoteResponse } from '../api/client.ts';
+import { IconCheck } from '../components/Icons.tsx';
 
 const STAGE_STEPS = [
   { key: 'submitted', label: 'Received' },
@@ -162,20 +163,19 @@ export function TrackOrderPage() {
 
           {activeIdx >= 0 && (
             <div className="tracker-steps" aria-label="Order progress steps">
-              {STAGE_STEPS.map((step, idx) => (
-                <div
-                  key={step.key}
-                  className={`tracker-step${
-                    idx < activeIdx || data.customerStatus.stage === 'done'
-                      ? ' done'
-                      : idx === activeIdx
-                        ? ' current'
-                        : ''
-                  }`}
-                >
-                  {step.label}
-                </div>
-              ))}
+              {STAGE_STEPS.map((step, idx) => {
+                const isDone = idx < activeIdx || data.customerStatus.stage === 'done';
+                const isCurrent = !isDone && idx === activeIdx;
+                return (
+                  <div
+                    key={step.key}
+                    className={`tracker-step${isDone ? ' done' : isCurrent ? ' current' : ''}`}
+                  >
+                    {isDone && <IconCheck size={14} />}
+                    <span>{step.label}</span>
+                  </div>
+                );
+              })}
             </div>
           )}
 

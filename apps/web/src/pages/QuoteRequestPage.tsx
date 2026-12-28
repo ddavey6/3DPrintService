@@ -11,6 +11,7 @@ import {
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type PublicCatalogueItem } from '../api/client.ts';
 import { ColourSwatch } from '../components/ColourSwatch.tsx';
+import { IconExternal, IconUpload } from '../components/Icons.tsx';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 
 const ModelPreview3D = lazy(() => import('../components/ModelPreview3D.tsx'));
@@ -361,467 +362,491 @@ export function QuoteRequestPage() {
         </p>
       </div>
 
-      <div className="callout">
+      <div className="callout callout-info">
         <strong>Need a model?</strong> Browse popular libraries below, download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here — or simply paste the model link.
         <div className="repo-links">
           <a href="https://makerworld.com" target="_blank" rel="noopener noreferrer" className="repo-link">
             MakerWorld
+            <IconExternal size={12} />
           </a>
           <a href="https://www.printables.com" target="_blank" rel="noopener noreferrer" className="repo-link">
             Printables
+            <IconExternal size={12} />
           </a>
           <a href="https://www.thingiverse.com" target="_blank" rel="noopener noreferrer" className="repo-link">
             Thingiverse
+            <IconExternal size={12} />
           </a>
         </div>
       </div>
 
-      <form className="panel panel-lg stack" onSubmit={handleSubmit}>
-        <h3>1. Your Model</h3>
+      <form className="stack-lg" onSubmit={handleSubmit}>
+        <div className="panel panel-lg stack">
+          <div className="section-step-head">
+            <span className="step-badge step-badge-1">1</span>
+            <h3>Your 3D Model</h3>
+          </div>
 
-        {uploadsEnabled && (
-          <div className="stack-sm">
-            <label
-              htmlFor="quote-file-input"
-              className={`dropzone${dragging ? ' dragging' : ''}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={handleFileDrop}
-            >
-              <strong className="small">Upload 3D Model File(s) — Optional</strong>
-              <span className="xsmall muted">
-                Drag &amp; drop or tap to choose <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> (up to {maxFiles} files, {Math.round(maxBytes / (1024 * 1024))} MB each). Kept strictly private.
-              </span>
-              <input
-                id="quote-file-input"
-                type="file"
-                accept=".stl,.3mf,.obj,.step,.stp"
-                multiple
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  if (e.target.files?.length) {
-                    void addIncomingFiles(e.target.files);
-                  }
-                  e.target.value = '';
+          {uploadsEnabled && (
+            <div className="stack-sm">
+              <label
+                htmlFor="quote-file-input"
+                className={`dropzone${dragging ? ' dragging' : ''}`}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
                 }}
-              />
-            </label>
+                onDragLeave={() => setDragging(false)}
+                onDrop={handleFileDrop}
+              >
+                <span className="dropzone-icon">
+                  <IconUpload size={22} />
+                </span>
+                <strong className="small">Upload 3D Model File(s) — Optional</strong>
+                <span className="xsmall muted">
+                  Drag &amp; drop or tap to choose <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> (up to {maxFiles} files, {Math.round(maxBytes / (1024 * 1024))} MB each). Kept strictly private.
+                </span>
+                <input
+                  id="quote-file-input"
+                  type="file"
+                  accept=".stl,.3mf,.obj,.step,.stp"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void addIncomingFiles(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
 
-            {fileError && <div className="callout callout-danger small">{fileError}</div>}
+              {fileError && <div className="callout callout-danger small">{fileError}</div>}
 
-            {selectedFiles.length > 0 && (
-              <div className="stack-sm">
-                {selectedFiles.map((item) => (
-                  <div key={item.id} className="file-item" data-testid={`pending-file-${item.id}`}>
-                    <div className="stack-sm" style={{ gap: '2px', minWidth: 0 }}>
-                      <span className="mono small" style={{ fontWeight: 600, wordBreak: 'break-all' }}>
-                        {item.file.name}
-                      </span>
-                      <span className="xsmall muted">
-                        {formatFileSize(item.file.size)} · {item.fileKind}
-                        {item.dimensions
-                          ? ` · ${item.dimensions.xMm}×${item.dimensions.yMm}×${item.dimensions.zMm} mm`
-                          : ''}
-                      </span>
-                    </div>
-                    <div className="row" style={{ gap: '6px' }}>
-                      {selectedFiles.length > 1 && (
+              {selectedFiles.length > 0 && (
+                <div className="stack-sm">
+                  {selectedFiles.map((item) => (
+                    <div key={item.id} className="file-item" data-testid={`pending-file-${item.id}`}>
+                      <div className="stack-sm" style={{ gap: '2px', minWidth: 0 }}>
+                        <span className="mono small" style={{ fontWeight: 600, wordBreak: 'break-all' }}>
+                          {item.file.name}
+                        </span>
+                        <span className="xsmall muted">
+                          {formatFileSize(item.file.size)} · {item.fileKind}
+                          {item.dimensions
+                            ? ` · ${item.dimensions.xMm}×${item.dimensions.yMm}×${item.dimensions.zMm} mm`
+                            : ''}
+                        </span>
+                      </div>
+                      <div className="row" style={{ gap: '6px' }}>
+                        {selectedFiles.length > 1 && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm ${activeFileId === item.id ? 'btn-primary' : 'btn-secondary'}`}
+                            onClick={() => setActiveFileId(item.id)}
+                          >
+                            {activeFileId === item.id ? 'Previewing' : 'Preview 3D'}
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className={`btn btn-sm ${activeFileId === item.id ? 'btn-primary' : 'btn-secondary'}`}
-                          onClick={() => setActiveFileId(item.id)}
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => removeFile(item.id)}
                         >
-                          {activeFileId === item.id ? 'Previewing' : 'Preview 3D'}
+                          Remove
                         </button>
-                      )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {activePreviewFile && (
+                <Suspense fallback={<div className="panel-subtle small muted">Loading 3D model preview...</div>}>
+                  <ModelPreview3D
+                    file={activePreviewFile.file}
+                    filename={activePreviewFile.file.name}
+                    swatchHex={activeSwatch}
+                    onDimensionsMeasured={(dims) => {
+                      setSelectedFiles((prev) =>
+                        prev.map((f) => (f.id === activePreviewFile.id ? { ...f, dimensions: dims } : f)),
+                      );
+                    }}
+                    onApplyScaleText={(text) => setDimensionsScale(text)}
+                  />
+                </Suspense>
+              )}
+            </div>
+          )}
+
+          <div className="field">
+            <label htmlFor="quote-url">Model Link (HTTPS URL)</label>
+            <input
+              id="quote-url"
+              className="input"
+              type="url"
+              placeholder="https://makerworld.com/en/models/..."
+              value={externalModelUrl}
+              onChange={(e) => setExternalModelUrl(e.target.value)}
+            />
+            <span className="field-hint">
+              For security, we never automatically download or execute files from pasted links.
+            </span>
+          </div>
+
+          <div className="field">
+            <label htmlFor="quote-desc">Model Description / CAD Idea (required if no file or link)</label>
+            <textarea
+              id="quote-desc"
+              className="textarea"
+              placeholder="Name of the part, which plate/profile you want, or describe a custom part you need designed."
+              value={modelDescription}
+              onChange={(e) => setModelDescription(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="panel panel-lg stack">
+          <div className="section-step-head">
+            <span className="step-badge step-badge-2">2</span>
+            <h3>Material, Colour &amp; Print Options</h3>
+          </div>
+          {matRows.map((row) => {
+            const matchingColours = catalogue.filter((c) => c.materialCode === row.materialCode);
+            const selectedProduct = row.productId
+              ? matchingColours.find((c) => c.id === row.productId)
+              : undefined;
+            return (
+              <div key={row.id} className="stack-sm" style={{ paddingBottom: '12px', borderBottom: '1px solid var(--color-border)' }}>
+                <div className="filament-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                  <div className="field">
+                    <label htmlFor={`q-mat-${row.id}`}>Material</label>
+                    <select
+                      id={`q-mat-${row.id}`}
+                      className="select"
+                      value={row.materialCode}
+                      onChange={(e) =>
+                        updateRow(row.id, { materialCode: e.target.value, productId: undefined })
+                      }
+                    >
+                      {materials.map((m) => (
+                        <option key={m.code} value={m.code}>
+                          {m.name} ({formatCad(m.ratePer100gCents)}/100g)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor={`q-cat-${row.id}`}>Catalogue Colour (live stock)</label>
+                    <select
+                      id={`q-cat-${row.id}`}
+                      className="select"
+                      value={row.productId ? String(row.productId) : ''}
+                      onChange={(e) => {
+                        const pid = Number(e.target.value);
+                        if (!pid) {
+                          updateRow(row.id, { productId: undefined });
+                          return;
+                        }
+                        const found = matchingColours.find((c) => c.id === pid);
+                        if (found) {
+                          updateRow(row.id, {
+                            productId: found.id,
+                            colourName: `${found.manufacturer} ${found.colourName}`,
+                          });
+                        }
+                      }}
+                    >
+                      <option value="">Other / custom colour</option>
+                      {matchingColours.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.colourName} — {AVAILABILITY_LABELS[c.availabilityStatus]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor={`q-col-${row.id}`}>Preferred Colour</label>
+                    <input
+                      id={`q-col-${row.id}`}
+                      className="input"
+                      type="text"
+                      placeholder="e.g. Matte Black"
+                      value={row.colourName}
+                      onChange={(e) => updateRow(row.id, { colourName: e.target.value, productId: undefined })}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <span className="field-label muted">&nbsp;</span>
+                    {matRows.length > 1 ? (
                       <button
                         type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => removeFile(item.id)}
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => removeRow(row.id)}
                       >
                         Remove
                       </button>
-                    </div>
+                    ) : (
+                      <span className="xsmall soft">&nbsp;</span>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
-
-            {activePreviewFile && (
-              <Suspense fallback={<div className="panel-subtle small muted">Loading 3D model preview...</div>}>
-                <ModelPreview3D
-                  file={activePreviewFile.file}
-                  filename={activePreviewFile.file.name}
-                  swatchHex={activeSwatch}
-                  onDimensionsMeasured={(dims) => {
-                    setSelectedFiles((prev) =>
-                      prev.map((f) => (f.id === activePreviewFile.id ? { ...f, dimensions: dims } : f)),
-                    );
-                  }}
-                  onApplyScaleText={(text) => setDimensionsScale(text)}
-                />
-              </Suspense>
-            )}
-          </div>
-        )}
-
-        <div className="field">
-          <label htmlFor="quote-url">Model Link (HTTPS URL)</label>
-          <input
-            id="quote-url"
-            className="input"
-            type="url"
-            placeholder="https://makerworld.com/en/models/..."
-            value={externalModelUrl}
-            onChange={(e) => setExternalModelUrl(e.target.value)}
-          />
-          <span className="field-hint">
-            For security, we never automatically download or execute files from pasted links.
-          </span>
-        </div>
-
-        <div className="field">
-          <label htmlFor="quote-desc">Model Description / CAD Idea (required if no file or link)</label>
-          <textarea
-            id="quote-desc"
-            className="textarea"
-            placeholder="Name of the part, which plate/profile you want, or describe a custom part you need designed."
-            value={modelDescription}
-            onChange={(e) => setModelDescription(e.target.value)}
-          />
-        </div>
-
-        <hr className="divider" />
-        <h3>2. Material, Colour &amp; Print Options</h3>
-        {matRows.map((row) => {
-          const matchingColours = catalogue.filter((c) => c.materialCode === row.materialCode);
-          const selectedProduct = row.productId
-            ? matchingColours.find((c) => c.id === row.productId)
-            : undefined;
-          return (
-            <div key={row.id} className="stack-sm" style={{ paddingBottom: '12px', borderBottom: '1px solid var(--color-border)' }}>
-              <div className="filament-row" style={{ borderTop: 'none', paddingTop: 0 }}>
-                <div className="field">
-                  <label htmlFor={`q-mat-${row.id}`}>Material</label>
-                  <select
-                    id={`q-mat-${row.id}`}
-                    className="select"
-                    value={row.materialCode}
-                    onChange={(e) =>
-                      updateRow(row.id, { materialCode: e.target.value, productId: undefined })
-                    }
-                  >
-                    {materials.map((m) => (
-                      <option key={m.code} value={m.code}>
-                        {m.name} ({formatCad(m.ratePer100gCents)}/100g)
-                      </option>
-                    ))}
-                  </select>
                 </div>
 
-                <div className="field">
-                  <label htmlFor={`q-cat-${row.id}`}>Catalogue Colour (live stock)</label>
-                  <select
-                    id={`q-cat-${row.id}`}
-                    className="select"
-                    value={row.productId ? String(row.productId) : ''}
-                    onChange={(e) => {
-                      const pid = Number(e.target.value);
-                      if (!pid) {
-                        updateRow(row.id, { productId: undefined });
-                        return;
-                      }
-                      const found = matchingColours.find((c) => c.id === pid);
-                      if (found) {
-                        updateRow(row.id, {
-                          productId: found.id,
-                          colourName: `${found.manufacturer} ${found.colourName}`,
-                        });
-                      }
-                    }}
-                  >
-                    <option value="">Other / custom colour</option>
-                    {matchingColours.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.colourName} — {AVAILABILITY_LABELS[c.availabilityStatus]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor={`q-col-${row.id}`}>Preferred Colour</label>
-                  <input
-                    id={`q-col-${row.id}`}
-                    className="input"
-                    type="text"
-                    placeholder="e.g. Matte Black, or Any"
-                    value={row.colourName}
-                    onChange={(e) => updateRow(row.id, { colourName: e.target.value, productId: undefined })}
-                  />
-                </div>
-
-                <div className="field">
-                  <span className="field-label muted">&nbsp;</span>
-                  {matRows.length > 1 ? (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => removeRow(row.id)}
+                {selectedProduct && (
+                  <div className="row xsmall" style={{ gap: '8px' }}>
+                    <ColourSwatch hex={selectedProduct.swatchHex} hexes={selectedProduct.swatchHexes} size={22} />
+                    <span
+                      className={`badge ${
+                        selectedProduct.availabilityStatus === 'in_stock'
+                          ? 'badge-ok'
+                          : selectedProduct.availabilityStatus === 'limited_stock'
+                            ? 'badge-warn'
+                            : ''
+                      }`}
                     >
-                      Remove
-                    </button>
-                  ) : (
-                    <span className="xsmall soft">&nbsp;</span>
-                  )}
-                </div>
+                      {AVAILABILITY_LABELS[selectedProduct.availabilityStatus]}
+                    </span>
+                    {selectedProduct.availabilityStatus === 'special_order' ? (
+                      <span className="muted">
+                        Special-order filament typically takes {selectedProduct.turnaroundMinDays}–{selectedProduct.turnaroundMaxDays} business days and requires a {config.pricing.rules.specialOrderDepositPercent}% deposit (or procurement cost).
+                      </span>
+                    ) : (
+                      <span className="muted">
+                        Est. {selectedProduct.turnaroundMinDays}–{selectedProduct.turnaroundMaxDays} business days turnaround.
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
+            );
+          })}
+          <div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={addMaterialRow}>
+              + Add Another Colour / Material
+            </button>
+          </div>
 
-              {selectedProduct && (
-                <div className="row xsmall" style={{ gap: '8px' }}>
-                  <ColourSwatch hex={selectedProduct.swatchHex} hexes={selectedProduct.swatchHexes} size={18} />
-                  <span
-                    className={`badge ${
-                      selectedProduct.availabilityStatus === 'in_stock'
-                        ? 'badge-ok'
-                        : selectedProduct.availabilityStatus === 'limited_stock'
-                          ? 'badge-warn'
-                          : ''
-                    }`}
-                  >
-                    {AVAILABILITY_LABELS[selectedProduct.availabilityStatus]}
-                  </span>
-                  {selectedProduct.availabilityStatus === 'special_order' ? (
-                    <span className="muted">
-                      Special-order filament typically takes {selectedProduct.turnaroundMinDays}–{selectedProduct.turnaroundMaxDays} business days and requires a {config.pricing.rules.specialOrderDepositPercent}% deposit (or procurement cost).
-                    </span>
-                  ) : (
-                    <span className="muted">
-                      Est. {selectedProduct.turnaroundMinDays}–{selectedProduct.turnaroundMaxDays} business days turnaround.
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        <div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={addMaterialRow}>
-            + Add Another Colour / Material
-          </button>
-        </div>
-
-        <div className="grid-3">
-          <div className="field">
-            <label htmlFor="quote-qty">Quantity</label>
-            <input
-              id="quote-qty"
-              className="input mono"
-              type="number"
-              min="1"
-              max="500"
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="quote-dims">Size / Scale (optional)</label>
-            <input
-              id="quote-dims"
-              className="input"
-              type="text"
-              placeholder="e.g. 100% scale, or 120mm wide"
-              value={dimensionsScale}
-              onChange={(e) => setDimensionsScale(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="quote-quality">Strength / Quality</label>
-            <select
-              id="quote-quality"
-              className="select"
-              value={qualityRequirement}
-              onChange={(e) =>
-                setQualityRequirement(
-                  e.target.value as 'standard' | 'strength' | 'detail' | 'unsure',
-                )
-              }
-            >
-              <option value="standard">Standard (balanced)</option>
-              <option value="strength">Extra Strong (functional)</option>
-              <option value="detail">Fine Detail (display)</option>
-              <option value="unsure">Not sure — recommend</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="grid-2">
-          <div className="field">
-            <label htmlFor="quote-use">Intended Use (optional)</label>
-            <input
-              id="quote-use"
-              className="input"
-              type="text"
-              placeholder="e.g. Indoor shelf hook, outdoor garden mount"
-              value={intendedUse}
-              onChange={(e) => setIntendedUse(e.target.value)}
-            />
-          </div>
-          <label className="checkbox-row" style={{ alignSelf: 'end' }}>
-            <input
-              id="quote-rush"
-              type="checkbox"
-              checked={isRush}
-              onChange={(e) => setIsRush(e.target.checked)}
-            />
-            <span>
-              Rush order (+{config.pricing.rules.rushSurchargePercent}% surcharge)
-            </span>
-          </label>
-        </div>
-
-        <div className="panel-subtle stack-sm">
-          <div className="small" style={{ fontWeight: 600 }}>
-            Optional: Known Slicer Values (for a preliminary estimate)
-          </div>
           <div className="grid-3">
             <div className="field">
-              <label htmlFor="quote-grams">Grams</label>
+              <label htmlFor="quote-qty">Quantity</label>
               <input
-                id="quote-grams"
+                id="quote-qty"
                 className="input mono"
                 type="number"
-                min="0"
-                step="1"
-                placeholder="Leave blank if unsure"
-                value={knownGrams}
-                onChange={(e) => setKnownGrams(e.target.value)}
+                min="1"
+                max="500"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
               />
             </div>
             <div className="field">
-              <label htmlFor="quote-hours">Print Hours</label>
+              <label htmlFor="quote-dims">Size / Scale (optional)</label>
               <input
-                id="quote-hours"
-                className="input mono"
-                type="number"
-                min="0"
-                step="1"
-                value={knownHours}
-                onChange={(e) => setKnownHours(e.target.value)}
+                id="quote-dims"
+                className="input"
+                type="text"
+                placeholder="e.g. 100% or 120mm"
+                value={dimensionsScale}
+                onChange={(e) => setDimensionsScale(e.target.value)}
               />
             </div>
             <div className="field">
-              <label htmlFor="quote-minutes">Print Minutes</label>
+              <label htmlFor="quote-quality">Strength / Quality</label>
+              <select
+                id="quote-quality"
+                className="select"
+                value={qualityRequirement}
+                onChange={(e) =>
+                  setQualityRequirement(
+                    e.target.value as 'standard' | 'strength' | 'detail' | 'unsure',
+                  )
+                }
+              >
+                <option value="standard">Standard (balanced)</option>
+                <option value="strength">Extra Strong (functional)</option>
+                <option value="detail">Fine Detail (display)</option>
+                <option value="unsure">Not sure — recommend</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="quote-use">Intended Use (optional)</label>
               <input
-                id="quote-minutes"
-                className="input mono"
-                type="number"
-                min="0"
-                max="59"
-                step="1"
-                value={knownMinutes}
-                onChange={(e) => setKnownMinutes(e.target.value)}
+                id="quote-use"
+                className="input"
+                type="text"
+                placeholder="e.g. Indoor shelf hook, outdoor mount"
+                value={intendedUse}
+                onChange={(e) => setIntendedUse(e.target.value)}
+              />
+            </div>
+            <label className="checkbox-row" style={{ alignSelf: 'end' }}>
+              <input
+                id="quote-rush"
+                type="checkbox"
+                checked={isRush}
+                onChange={(e) => setIsRush(e.target.checked)}
+              />
+              <span>
+                Rush order (+{config.pricing.rules.rushSurchargePercent}% surcharge)
+              </span>
+            </label>
+          </div>
+
+          <div className="panel-subtle stack-sm">
+            <div className="small" style={{ fontWeight: 600 }}>
+              Optional: Known Slicer Values (for a preliminary estimate)
+            </div>
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor="quote-grams">Grams</label>
+                <input
+                  id="quote-grams"
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="Optional (g)"
+                  value={knownGrams}
+                  onChange={(e) => setKnownGrams(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="quote-hours">Print Hours</label>
+                <input
+                  id="quote-hours"
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  step="1"
+                  placeholder="0"
+                  value={knownHours}
+                  onChange={(e) => setKnownHours(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="quote-minutes">Print Minutes</label>
+                <input
+                  id="quote-minutes"
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  max="59"
+                  step="1"
+                  placeholder="0"
+                  value={knownMinutes}
+                  onChange={(e) => setKnownMinutes(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="quote-notes">Additional Notes (optional)</label>
+            <textarea
+              id="quote-notes"
+              className="textarea"
+              placeholder="Deadlines, matching tolerances, colour alternatives, or special instructions."
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="panel panel-lg stack">
+          <div className="section-step-head">
+            <span className="step-badge step-badge-3">3</span>
+            <h3>Contact Details &amp; Confirmation</h3>
+          </div>
+          <p className="xsmall muted">
+            Local pickup in Courtenay, BC only (no shipping). Your exact pickup address is shared once your print passes quality inspection.
+          </p>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="quote-name">Your Name *</label>
+              <input
+                id="quote-name"
+                className="input"
+                required
+                autoComplete="name"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="quote-email">Email Address *</label>
+              <input
+                id="quote-email"
+                className="input"
+                type="email"
+                required
+                autoComplete="email"
+                value={customerEmail}
+                onChange={(e) => setCustomerEmail(e.target.value)}
               />
             </div>
           </div>
-        </div>
-
-        <div className="field">
-          <label htmlFor="quote-notes">Additional Notes (optional)</label>
-          <textarea
-            id="quote-notes"
-            className="textarea"
-            placeholder="Deadlines, matching tolerances, colour alternatives, or special instructions."
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </div>
-
-        <hr className="divider" />
-        <h3>3. Contact Details (Local Pickup Only)</h3>
-        <div className="grid-2">
-          <div className="field">
-            <label htmlFor="quote-name">Your Name *</label>
+          <div className="field" style={{ maxWidth: '340px' }}>
+            <label htmlFor="quote-phone">Phone / Text (optional)</label>
             <input
-              id="quote-name"
+              id="quote-phone"
               className="input"
-              required
-              autoComplete="name"
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
+              type="tel"
+              autoComplete="tel"
+              value={customerPhone}
+              onChange={(e) => setCustomerPhone(e.target.value)}
             />
           </div>
-          <div className="field">
-            <label htmlFor="quote-email">Email Address *</label>
-            <input
-              id="quote-email"
-              className="input"
-              type="email"
-              required
-              autoComplete="email"
-              value={customerEmail}
-              onChange={(e) => setCustomerEmail(e.target.value)}
-            />
+
+          <hr className="divider" />
+          <div className="stack-sm">
+            <label className="checkbox-row">
+              <input
+                id="quote-ip-rights"
+                type="checkbox"
+                checked={ipRightsConfirmed}
+                onChange={(e) => setIpRightsConfirmed(e.target.checked)}
+              />
+              <span>
+                I confirm I have the legal right/licence to print this model, and it is not a safety-critical automotive, medical, aircraft, or firearm component.
+              </span>
+            </label>
+
+            <label className="checkbox-row">
+              <input
+                id="quote-policy-accept"
+                type="checkbox"
+                checked={policyAccepted}
+                onChange={(e) => setPolicyAccepted(e.target.checked)}
+              />
+              <span>
+                I have read and agree to the{' '}
+                <Link to="/policies" target="_blank">
+                  Terms, Deposit, BC Cancellation/Refund, and Local Pickup Policies
+                </Link>{' '}
+                (Courtenay pickup only — no shipping).
+              </span>
+            </label>
           </div>
-        </div>
-        <div className="field" style={{ maxWidth: '340px' }}>
-          <label htmlFor="quote-phone">Phone / Text (optional)</label>
-          <input
-            id="quote-phone"
-            className="input"
-            type="tel"
-            autoComplete="tel"
-            value={customerPhone}
-            onChange={(e) => setCustomerPhone(e.target.value)}
-          />
-        </div>
 
-        <hr className="divider" />
-        <div className="stack-sm">
-          <label className="checkbox-row">
-            <input
-              id="quote-ip-rights"
-              type="checkbox"
-              checked={ipRightsConfirmed}
-              onChange={(e) => setIpRightsConfirmed(e.target.checked)}
-            />
-            <span>
-              I confirm I have the legal right/licence to print this model, and it is not a safety-critical automotive, medical, aircraft, or firearm component.
-            </span>
-          </label>
+          {uploadStatus && <div className="callout callout-info small">{uploadStatus}</div>}
+          {error && <div className="callout callout-danger">{error}</div>}
 
-          <label className="checkbox-row">
-            <input
-              id="quote-policy-accept"
-              type="checkbox"
-              checked={policyAccepted}
-              onChange={(e) => setPolicyAccepted(e.target.checked)}
-            />
-            <span>
-              I have read and agree to the{' '}
-              <Link to="/policies" target="_blank">
-                Terms, Deposit, BC Cancellation/Refund, and Local Pickup Policies
-              </Link>{' '}
-              (Courtenay pickup only — no shipping).
-            </span>
-          </label>
-        </div>
-
-        {uploadStatus && <div className="callout small">{uploadStatus}</div>}
-        {error && <div className="callout callout-danger">{error}</div>}
-
-        <div>
-          <button
-            id="quote-submit-btn"
-            type="submit"
-            className="btn btn-primary"
-            disabled={submitting}
-          >
-            {uploadStatus || (submitting ? 'Submitting Request...' : 'Submit Free Quote Request')}
-          </button>
+          <div>
+            <button
+              id="quote-submit-btn"
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitting}
+            >
+              {uploadStatus || (submitting ? 'Submitting Request...' : 'Submit Free Quote Request')}
+            </button>
+          </div>
         </div>
       </form>
     </div>

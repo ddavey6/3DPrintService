@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
+import { BrandMark, IconClose, IconMenu } from './Icons.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 
 const NAV_ITEMS = [
@@ -20,7 +21,7 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       <header className="site-header">
         <div className="container site-header-inner">
           <Link to="/" className="brand-link" onClick={() => setMenuOpen(false)}>
-            <span className="brand-mark" aria-hidden="true">CV</span>
+            <BrandMark size={34} />
             <span>{config.business.businessName}</span>
           </Link>
 
@@ -46,7 +47,8 @@ export function PublicLayout({ children }: { children: ReactNode }) {
               aria-expanded={menuOpen}
               aria-controls="mobile-nav-drawer"
             >
-              {menuOpen ? 'Close' : 'Menu'}
+              {menuOpen ? <IconClose size={17} /> : <IconMenu size={17} />}
+              <span>{menuOpen ? 'Close' : 'Menu'}</span>
             </button>
           </div>
         </div>
@@ -74,9 +76,12 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       <footer className="site-footer">
         <div className="container footer-grid">
           <div className="stack-sm">
-            <h3>{config.business.businessName}</h3>
+            <div className="brand-link">
+              <BrandMark size={30} />
+              <span>{config.business.businessName}</span>
+            </div>
             <p className="small muted">{config.business.publicPickupArea} — Local pickup only (no shipping).</p>
-            <p className="small soft">
+            <p className="xsmall soft">
               Interac e-Transfer deposits · Pricing v{config.pricing.versionNumber} · Prices in CAD
             </p>
           </div>
@@ -85,14 +90,14 @@ export function PublicLayout({ children }: { children: ReactNode }) {
             <div className="footer-links">
               <Link to="/estimate">Instant Estimate Calculator</Link>
               <Link to="/quote">Request a Quote</Link>
-              <Link to="/materials">Materials & Rates</Link>
+              <Link to="/materials">Materials &amp; Rates</Link>
               <Link to="/track">Track Existing Order</Link>
             </div>
           </div>
           <div>
-            <h4>Policies & Contact</h4>
+            <h4>Policies &amp; Contact</h4>
             <div className="footer-links">
-              <Link to="/policies">Deposits, Refunds & Terms</Link>
+              <Link to="/policies">Deposits, Refunds &amp; Terms</Link>
               {config.business.contactEmail && (
                 <a href={`mailto:${config.business.contactEmail}`}>{config.business.contactEmail}</a>
               )}
