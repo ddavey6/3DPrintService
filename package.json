@@ -21,6 +21,8 @@
     "test:e2e:stage4": "node --experimental-strip-types tests/e2e/stage4.spec.ts",
     "test:e2e:stage5": "node --experimental-strip-types tests/e2e/stage5.spec.ts",
     "test:e2e:stage6": "node --experimental-strip-types tests/e2e/stage6.spec.ts",
+    "test:e2e:stage7": "node --experimental-strip-types tests/e2e/stage7.spec.ts",
+    "test:backup": "node scripts/verify-backup-restore.mjs",
     "db:migrate:local": "pnpm --filter @cv3dp/api db:migrate:local"
   },
   "devDependencies": {

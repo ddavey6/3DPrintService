@@ -10,3 +10,6 @@ playwright-report/
 *.log
 .DS_Store
 tools/bambu-bridge/bridge.config.json
+backups/
+backup-*.sql
+cv3dp-backup-*.json

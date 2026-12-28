@@ -26,5 +26,7 @@ jobs:
         run: pnpm test:unit
       - name: API integration tests
         run: pnpm test:api
+      - name: Backup and restore drill
+        run: node scripts/verify-backup-restore.mjs --skip-wrangler
       - name: Build web app
         run: pnpm build
