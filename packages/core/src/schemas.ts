@@ -1,6 +1,8 @@
 import { z } from 'zod';
+import { DEFAULT_NOTIFICATION_SETTINGS } from './defaults.ts';
 import { slicerImportRecordSchema } from './files.ts';
 import { ORDER_STATUSES } from './order-state.ts';
+import { PAYMENT_ENTRY_TYPES, PAYMENT_METHODS } from './payments.ts';
 
 export const RECOGNIZED_MODEL_HOSTS: Record<string, string> = {
   'makerworld.com': 'MakerWorld',
@@ -210,6 +212,29 @@ export const policyEntrySchema = z.object({
   content: z.string().min(1).max(4000),
 });
 
+export const notificationTemplateSchema = z.object({
+  eventType: z.enum([
+    'quote_requested',
+    'quote_ready',
+    'deposit_confirmed',
+    'filament_ordered',
+    'order_delayed',
+    'ready_for_pickup',
+    'pickup_reminder',
+    'order_completed',
+  ]),
+  subject: z.string().min(1).max(200),
+  body: z.string().min(1).max(4000),
+});
+
+export const notificationSettingsSchema = z.object({
+  customerEmailEnabled: z.boolean().default(true),
+  adminEmailEnabled: z.boolean().default(true),
+  adminPushEnabled: z.boolean().default(true),
+  pickupReminderDays: z.number().int().min(1).max(90).default(7),
+  templates: z.array(notificationTemplateSchema).min(1).max(20),
+});
+
 export const businessSettingsSchema = z.object({
   businessName: z.string().min(1).max(120),
   tagline: z.string().max(300),
@@ -221,6 +246,7 @@ export const businessSettingsSchema = z.object({
   eTransferInstructionsTemplate: z.string().min(1).max(1000),
   pickupDeadlineDays: z.number().int().min(1).max(180),
   policies: z.array(policyEntrySchema).min(1).max(20),
+  notifications: notificationSettingsSchema.optional().default(DEFAULT_NOTIFICATION_SETTINGS),
 });
 
 export const publicQuoteRequestSchema = z
@@ -317,3 +343,63 @@ export const publicQuoteAcceptSchema = z.object({
   }),
   customerNote: z.string().trim().max(1000).optional().default(''),
 });
+
+export const adminRecordPaymentSchema = z.object({
+  entryType: z.enum(PAYMENT_ENTRY_TYPES),
+  method: z.enum(PAYMENT_METHODS).default('interac_etransfer'),
+  amountCents: z.number().int().positive().max(100_000_000),
+  referenceCode: z.string().trim().max(120).optional().default(''),
+  payerName: z.string().trim().max(120).optional().default(''),
+  notes: z.string().trim().max(500).optional().default(''),
+  receivedAt: z.string().datetime().optional(),
+  autoConfirmDeposit: z.boolean().optional().default(true),
+  autoReserveFilament: z.boolean().optional().default(true),
+  markRefunded: z.boolean().optional().default(false),
+});
+
+export const adminOrderTransitionSchema = z.object({
+  toStatus: z.enum(ORDER_STATUSES),
+  note: z.string().trim().max(1000).optional().default(''),
+  assignedPrinterId: z.number().int().positive().nullable().optional(),
+  filamentSupplierEta: z.string().trim().max(40).optional().default(''),
+  pickupScheduledAt: z.string().trim().max(120).optional().default(''),
+  pickupNotes: z.string().trim().max(500).optional().default(''),
+  cancellationReason: z.string().trim().max(500).optional().default(''),
+  allowUnpaidBalance: z.boolean().optional().default(false),
+  consumeReservations: z.boolean().optional().default(true),
+  actualConsumedGrams: z.number().min(0).max(50000).optional(),
+  wastedGrams: z.number().min(0).max(50000).optional(),
+  notifyCustomer: z.boolean().optional().default(true),
+});
+
+export const adminOrderReserveSchema = z.object({
+  reservePercent: z.number().min(0).max(200).optional(),
+  riskLevel: z.enum(['standard', 'high_risk', 'custom']).optional().default('standard'),
+  notes: z.string().trim().max(300).optional().default(''),
+});
+
+export const adminManualNotifySchema = z.object({
+  eventType: z.enum([
+    'quote_ready',
+    'deposit_confirmed',
+    'filament_ordered',
+    'order_delayed',
+    'ready_for_pickup',
+    'pickup_reminder',
+    'uncollected_reminder',
+    'order_completed',
+  ]),
+  customNote: z.string().trim().max(600).optional().default(''),
+  force: z.boolean().optional().default(false),
+});
+
+export const adminTestNotificationSchema = z.object({
+  channel: z.enum(['email', 'push', 'both']),
+  toEmail: z.string().trim().email().max(200).optional(),
+});
+
+export const publicPickupRequestSchema = z.object({
+  preferredWindow: z.string().trim().min(3).max(160),
+  note: z.string().trim().max(400).optional().default(''),
+});
+

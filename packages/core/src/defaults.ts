@@ -41,6 +41,28 @@ export interface PolicyEntry {
   content: string;
 }
 
+export interface NotificationTemplate {
+  eventType:
+    | 'quote_requested'
+    | 'quote_ready'
+    | 'deposit_confirmed'
+    | 'filament_ordered'
+    | 'order_delayed'
+    | 'ready_for_pickup'
+    | 'pickup_reminder'
+    | 'order_completed';
+  subject: string;
+  body: string;
+}
+
+export interface NotificationSettings {
+  customerEmailEnabled: boolean;
+  adminEmailEnabled: boolean;
+  adminPushEnabled: boolean;
+  pickupReminderDays: number;
+  templates: NotificationTemplate[];
+}
+
 export interface BusinessSettings {
   businessName: string;
   tagline: string;
@@ -54,6 +76,8 @@ export interface BusinessSettings {
   eTransferInstructionsTemplate: string;
   pickupDeadlineDays: number;
   policies: PolicyEntry[];
+  /** Admin-only: notification toggles and email templates */
+  notifications?: NotificationSettings;
 }
 
 export interface PublicBusinessSettings {
@@ -283,6 +307,65 @@ export const DEFAULT_POLICIES: PolicyEntry[] = [
   },
 ];
 
+export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
+  {
+    eventType: 'quote_requested',
+    subject: 'Quote Request Received — {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nThanks for reaching out to {{BUSINESS_NAME}}! We received your quote request ({{QUOTE_NUMBER}}) and will review and slice it in Bambu Studio shortly.\n\nTrack your request anytime (no account needed):\n{{TRACKING_URL}}\n\nNote: Quotes and local Courtenay pickup are always free.',
+  },
+  {
+    eventType: 'quote_ready',
+    subject: 'Your Reviewed Quote Is Ready — {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nWe reviewed and sliced your model for {{QUOTE_NUMBER}}.\nTotal: {{TOTAL}} CAD\nRequired Deposit: {{DEPOSIT}} CAD\n\nReview the full breakdown and accept your quote here:\n{{TRACKING_URL}}\n\n{{CUSTOM_NOTE}}',
+  },
+  {
+    eventType: 'deposit_confirmed',
+    subject: 'Deposit Confirmed — {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nThank you! We confirmed receipt of your Interac e-Transfer deposit for {{QUOTE_NUMBER}}.\nRemaining balance at pickup: {{BALANCE}} CAD.\n\nTrack production progress:\n{{TRACKING_URL}}',
+  },
+  {
+    eventType: 'filament_ordered',
+    subject: 'Special-Order Filament Ordered — {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nWe ordered the filament required for {{QUOTE_NUMBER}}.\nEstimated filament arrival: {{FILAMENT_ETA}}.\n\nTrack status:\n{{TRACKING_URL}}\n\n{{CUSTOM_NOTE}}',
+  },
+  {
+    eventType: 'order_delayed',
+    subject: 'Schedule Update for Order {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nHere is a quick update on your order {{QUOTE_NUMBER}}.\n{{CUSTOM_NOTE}}\n\nIf you have any questions or would like to discuss options under BC consumer protection rules, reply to this email or check your tracking page:\n{{TRACKING_URL}}',
+  },
+  {
+    eventType: 'ready_for_pickup',
+    subject: 'Your 3D Print Is Ready for Pickup — {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nYour order {{QUOTE_NUMBER}} passed quality inspection and is ready for local pickup!\n\nPickup Address: {{PICKUP_ADDRESS}}\nBalance Due at Pickup: {{BALANCE}} CAD\nPlease pick up by: {{PICKUP_DEADLINE}}\n{{CUSTOM_NOTE}}\n\nSuggest a pickup window here:\n{{TRACKING_URL}}',
+  },
+  {
+    eventType: 'pickup_reminder',
+    subject: 'Friendly Pickup Reminder — {{QUOTE_NUMBER}}',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nJust a friendly reminder that your completed order {{QUOTE_NUMBER}} is ready for pickup.\n\nPickup Address: {{PICKUP_ADDRESS}}\nBalance Due: {{BALANCE}} CAD\nPickup Deadline: {{PICKUP_DEADLINE}}\n{{CUSTOM_NOTE}}\n\nArrange a pickup time:\n{{TRACKING_URL}}',
+  },
+  {
+    eventType: 'order_completed',
+    subject: 'Order Complete — Thank You! ({{QUOTE_NUMBER}})',
+    body:
+      'Hi {{CUSTOMER_NAME}},\n\nYour order {{QUOTE_NUMBER}} is marked complete. Thank you for supporting local 3D printing in the Comox Valley!\n\nView your receipt summary:\n{{TRACKING_URL}}',
+  },
+];
+
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  customerEmailEnabled: true,
+  adminEmailEnabled: true,
+  adminPushEnabled: true,
+  pickupReminderDays: 7,
+  templates: DEFAULT_NOTIFICATION_TEMPLATES,
+};
+
 export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   businessName: 'Comox Valley 3D Printing',
   tagline: 'Precision custom 3D printing right here in Courtenay, BC — honest pricing, dual-nozzle quality, local pickup.',
@@ -295,6 +378,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
     'Send Interac e-Transfer for {{AMOUNT}} to {{INTERAC_EMAIL}} and include your quote/order number ({{REFERENCE}}) in the message field.',
   pickupDeadlineDays: 14,
   policies: DEFAULT_POLICIES,
+  notifications: DEFAULT_NOTIFICATION_SETTINGS,
 };
 
 export const DEFAULT_PRINTERS: PrinterSeed[] = [
