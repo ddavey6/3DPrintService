@@ -1,35 +1,35 @@
 # Implementation Status
 
-**Last Updated:** 2026-12-27 (Stage 1 complete & verified locally)
-**Active Stage:** Ready for Stage 2 — Filament Catalogue, Physical Spools & Atomic Reservations
+**Last Updated:** 2026-12-27 (Stage 2 complete & verified locally)
+**Active Stage:** Ready for Stage 3 — Google Drive Uploads, 3D Preview, Sliced `.gcode.3mf` & Screenshot OCR
 
 ## Completed
 
-- **Stage 0 — Research & Architecture:** Approved by owner. Key decisions locked in:
-  - Stage 3 file storage: Owner's 5 TB Google Drive (no Cloudflare R2).
-  - Domain: Start free on `*.workers.dev` / `*.pages.dev` (`PUBLIC_BASE_URL` configurable for easy custom-domain swap).
-  - Push notifications (Stage 4): Free `ntfy` app + Brevo free email.
-  - Interactive 3D preview (`.stl`/`.3mf`/`.obj`): Stage 3.
-- **Stage 1 — Foundation:** Implemented and verified locally with zero secrets committed:
-  - Monorepo scaffold (`packages/core`, `apps/api`, `apps/web`), GitHub Actions CI workflow, and complete docs set.
-  - Centralized integer-cent CAD pricing engine, special-order formulas, BC non-compounded GST/PST toggles, deposit capping, external model URL validator, and 22-state order machine.
-  - Cloudflare Worker API (Hono + Zod + D1 SQLite) with `0001_initial.sql`, PBKDF2-SHA256 admin login, HttpOnly sessions, CSRF origin validation, D1 rate limiting, Turnstile verification, strict public/private config scrubbing, and immutable versioned pricing snapshots.
-  - Vanilla CSS light/dark storefront (`/`, `/estimate`, `/quote`, `/materials`, `/track`, `/policies`) and iPhone-first Admin Dashboard (`/admin`, `/admin/quotes`, `/admin/pricing`, `/admin/printers`, `/admin/settings`).
+- **Stage 0 — Research & Architecture:** Approved by owner (5 TB Google Drive for Stage 3 uploads, free `*.workers.dev`/`*.pages.dev` start, Brevo + `ntfy` for Stage 4, Three.js 3D preview in Stage 3).
+- **Stage 1 — Foundation:** Monorepo, CI, docs, `@cv3dp/core` integer-cent pricing/tax/deposit engine & 22-state machine, Worker API + D1 `0001_initial.sql`, PBKDF2 admin auth, CSRF/rate-limit/Turnstile guards, public storefront, iPhone-first admin dashboard.
+- **Stage 2 — Filament Catalogue, Physical Spools & Atomic Reservations:**
+  - `0002_inventory.sql` (catalogue, spools, append-only adjustment ledger, reservations + atomic `BEFORE INSERT` / `AFTER UPDATE` triggers preventing double-booking).
+  - `0003_seed_bambu_catalogue.sql` (`328` genuine Bambu Lab products generated from MIT-licensed `Donkie/SpoolmanDB` via `scripts/generate-bambu-seed.mjs` with zero fabricated prices/SKUs).
+  - Public live colour availability on `/materials` (`In Stock`, `Limited Stock`, `Special Order`), live colour picker & special-order notice on `/quote`, live colour autocomplete on `/estimate`, strict privacy scrubbing on `/api/public/catalogue`.
+  - Admin `/admin/inventory` (spools, 6-mode iPhone quick adjust drawer including scale tare & personal print, history ledger, allocation planner, atomic reservations, CSV/Excel import preview/commit + template/backup exports) and `/admin/catalogue` (browse/edit/add custom brands/bulk import/export).
+  - Admin navigation upgraded with 7 sidebar routes + 5-item iPhone bottom nav (`More` bottom sheet) and dashboard low-stock/reservation KPIs.
+  - Real bugs caught & fixed during Playwright E2E and review: (1) HTML5 `stepMismatch` on `#adj-deduct-g` (`min="0.1" step="0.5"` rejected whole integers like `50`; fixed to `step="0.1"`); (2) `#add-prod-search` substring matching + stale `<select>` state in `AdminInventoryPage.tsx` (upgraded to multi-token matching over manufacturer/material/product/colour/code, auto-synced `newProductId` and `planProductId` with filtered/stocked lists, and removed selection IDs from `loadAll` dependencies to prevent re-fetch loops).
 
-## Stage 1 Verification Evidence (2026-12-27)
+## Stage 2 Verification Evidence (2026-12-27)
 
 - `pnpm typecheck`: **Passed** (0 errors across `@cv3dp/core`, `@cv3dp/api`, `@cv3dp/web`).
-- `pnpm test:unit`: **23 / 23 passed** (`packages/core/tests/pricing.test.ts`, `order-state.test.ts`).
-- `pnpm test:api`: **6 / 6 passed** (`apps/api/tests/api.test.ts` — auth, CSRF 403, rate limit 429, privacy scrubbing, Turnstile gate, immutable v1 vs v2 pricing snapshots, audit logs).
-- `pnpm build`: **Passed** (`dist/assets/index-*.css` 18.93 kB, `dist/assets/index-*.js` 417.06 kB).
-- `pnpm db:migrate:local`: **Passed** (`0001_initial.sql`, 22 commands executed cleanly on local D1 via Wrangler 4.177.0).
-- `pnpm test:e2e`: **Passed** (`tests/e2e/stage1.spec.ts` on Desktop `1280×800` & iPhone `390×844` — zero console/page errors, zero horizontal overflow, light/dark toggle, $20/$90 math, server verify, MakerWorld quote submission + tracking lookup, admin login negative/positive, quote status/notes update, pricing v2 update leaving v1 quote snapshot untouched). Screenshots visually inspected.
+- `pnpm test:unit`: **33 / 33 passed** (17 pricing + 6 order-state + 10 inventory).
+- `pnpm test:api`: **10 / 10 passed** (6 Stage 1 + 4 Stage 2 including simultaneous `Promise.all` reservation conflict `201` vs `409`, multi-spool atomic rollback, scale vs AMS reliability guard, and CSV bulk duplicate detection).
+- `pnpm build`: **Passed** (Vite 8, `22.31 kB` CSS / `625.15 kB` JS; `175.49 kB` gzipped).
+- `pnpm db:migrate:local`: **Passed** (`0001`, `0002`, `0003` — 22 + 17 + 329 commands on fresh local Wrangler D1 `4.177.0`).
+- `pnpm test:e2e`: **Stage 1 regression PASSED** (desktop `1280×800` + iPhone `390×844`).
+- `pnpm test:e2e:stage2`: **PASSED** on freshly migrated local D1 (desktop `1280×800` + iPhone `390×844`, zero console/page errors, zero horizontal overflow). Screenshots visually re-verified: `PLA BASIC` / `Aero Black` spools created via natural `"PLA Basic Black"` search, desktop filter chips wrap cleanly without clipping, and mobile tabs (`Spools`, `Reservations`, `Import / Export`) fit at `390px`.
 
 ## Not Yet Active / Pending
 
 - No live Cloudflare Workers or D1 databases have been provisioned or deployed yet (requires owner approval).
-- Stages 2–8 (filament catalogue & spools, Google Drive file uploads, 3D viewer, `.3mf`/OCR import, orders/e-Transfer/notifications, Bambu Lab sync PoC, profitability reports, launch) are not yet implemented.
+- Stages 3–8 (Google Drive file uploads, 3D viewer, `.gcode.3mf`/OCR quote workbench, orders/e-Transfer/email/`ntfy`, Bambu Lab sync PoC, profitability reports, launch) are pending.
 
 ## Next Recommended Antigravity Model
 
-- **Stage 2:** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `High`; `Gemini Helium` at `High` on trial plans).
+- **Stage 3:** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `High`; `Gemini Helium` at `High` on trial plans).

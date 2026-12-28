@@ -1,6 +1,6 @@
 # Database Schema (Cloudflare D1 / SQLite)
 
-Migrations live in `apps/api/migrations/`.
+Migrations live in `apps/api/migrations/` and run in sorted order.
 
 ## Migration `0001_initial.sql` (Stage 1)
 
@@ -8,25 +8,37 @@ Migrations live in `apps/api/migrations/`.
 |---|---|---|
 | `admin_users` | Owner/admin accounts | Stores `email` (unique), `display_name`, `password_hash` (`pbkdf2_sha256$<iter>$<saltB64>$<hashB64>`), `role`, `is_active`, timestamps. |
 | `admin_sessions` | Server-side admin sessions | Stores only `token_hash` (SHA-256 of cookie token), `user_id` (FK cascade), `expires_at`, `created_at`, `user_agent`. |
-| `admin_passkeys` | Reserved for WebAuthn Face ID Passkeys | Schema ready for Stage 2/3 Passkey enrollment (`credential_id`, `public_key`, `counter`, `transports`). |
-| `business_settings` | Singleton (`id = 1`) configurable store settings | JSON blob covering business identity, contact info, **admin-only** `privatePickupAddress`, `interacEmail`, turnaround ranges, pickup deadline, and configurable customer policies. |
-| `pricing_rule_versions` | Append-only versioned pricing snapshots | `version_number` (unique int), `rules_json`, `notes`, `created_by_user_id`, `created_at`. Never edited in place; new updates insert a new version row. |
+| `admin_passkeys` | Reserved for WebAuthn Face ID Passkeys | Schema ready for future Passkey enrollment. |
+| `business_settings` | Singleton (`id = 1`) configurable store settings | JSON blob covering business identity, contact info, **admin-only** `privatePickupAddress` & `interacEmail`, pickup deadline, and configurable customer policies. |
+| `pricing_rule_versions` | Append-only versioned pricing snapshots | `version_number` (unique int), `rules_json`, `notes`, `created_by_user_id`, `created_at`. Never edited in place. |
 | `printers` | Printer records | Pre-seeded with **Bambu Lab X2D** (`256×256×260` / `235.5×256×256` dual, AMS 2 Pro, enclosed, 65 °C chamber) and **Bambu Lab A1 Mini** (`180×180×180`, open). |
-| `quotes` | Public quote requests & snapshots | `quote_number` (unique, e.g. `CV-2026-0001`), `public_token_hash` (SHA-256 of 256-bit unguessable customer link token), `status` (22-state enum), `pricing_version_id` (**`ON DELETE RESTRICT`**), `pricing_snapshot_json`, `estimate_json`, external model URL + repo tag, materials JSON, contact info, IP/policy consent timestamps, `ip_hash`, private `admin_notes`. |
-| `quote_events` | Status/note history ledger | Tracks `quote_id`, `from_status`, `to_status`, `actor_type`, `actor_id`, `note`, `created_at`. |
-| `audit_logs` | Security & admin action log | Records logins (success/fail), logouts, pricing version creations, settings updates, and quote updates. |
-| `rate_limit_buckets` | D1-backed fixed-window rate limiter | Keyed by `(bucket_key, window_start)` to protect login and public quote endpoints without external Redis/KV costs. |
+| `quotes` | Public quote requests & snapshots | `quote_number`, `public_token_hash` (SHA-256), `status` (22-state enum), `pricing_version_id` (`ON DELETE RESTRICT`), `pricing_snapshot_json`, `estimate_json`, external URL + repo tag, materials JSON (including optional `productId`), consent timestamps, `ip_hash`, private `admin_notes`. |
+| `quote_events` | Status/note history ledger | Tracks status transitions and actors. |
+| `audit_logs` | Security & admin action log | Records logins, pricing versions, settings updates, quote updates, catalogue edits, spool changes, bulk imports, and reservations. |
+| `rate_limit_buckets` | D1-backed fixed-window rate limiter | Keyed by `(bucket_key, window_start)`. |
 
-## Planned Future Tables (Stages 2–6)
+## Migration `0002_inventory.sql` (Stage 2)
 
-- **Stage 2:** `filament_products`, `spools`, `spool_adjustments`, `spool_reservations`
+| Table | Purpose | Key Design Notes |
+|---|---|---|
+| `filament_products` | Catalogue products (distinct from owned spools) | Stores manufacturer, `material_code` (maps to pricing rules), `material_type`, `product_name`, `colour_name`, `colour_code`, `sku`, `swatch_hex` + `swatch_hexes_json`, nominal & tare weights, nullable `retail_price_cad_cents`, `format` (`spool`/`refill`), `supplier_url`, `printer_compatibility_json`, `ams_compatible`, `special_orderable`, `is_active`. |
+| `spools` | Individual physical spools | `spool_code` (unique, e.g. `SP-0001`), `product_id` (`ON DELETE RESTRICT`), optional unique `rfid_uid`, `original_weight_g`, `remaining_g`, `reserved_g`, `empty_spool_weight_g`, purchase date/cost, retail replacement cost, `location` (7 standard locations), `printer_id`, `ams_slot`, `status`, `last_measured_at`, `measurement_source`, `measurement_reliability` (`1` AMS → `5` scale). |
+| `spool_adjustments` | Append-only weight/consumption ledger | Tracks `previous_g`, `new_g`, `delta_g`, `method`, `reason`, `is_personal_print`, optional `gross_weight_g` / `tare_weight_g`, `quote_id`, actor, timestamp. |
+| `spool_reservations` | Atomic filament holds | `quote_id`, `order_reference`, `spool_id` (`ON DELETE RESTRICT`), `product_id`, `estimated_grams`, `reserve_percent`, `reserved_grams`, `status` (`active`, `consumed`, `released`, `cancelled`), `risk_level`, timestamps. |
+
+### Atomic Reservation Triggers (`0002_inventory.sql`)
+
+- `trg_spool_reservation_check_insert` (`BEFORE INSERT ON spool_reservations WHEN NEW.status = 'active'`): aborts with `SPOOL_NOT_ACTIVE` or `INSUFFICIENT_AVAILABLE_FILAMENT` if `ROUND(remaining_g - reserved_g, 2) < ROUND(NEW.reserved_grams, 2)`, atomically rolling back the entire D1 `batch()`, and otherwise increments `spools.reserved_g`.
+- `trg_spool_reservation_release` (`AFTER UPDATE OF status ON spool_reservations WHEN OLD.status = 'active' AND NEW.status != 'active'`): atomically decrements `spools.reserved_g`.
+
+## Migration `0003_seed_bambu_catalogue.sql` (Stage 2)
+
+- Generated via `scripts/generate-bambu-seed.mjs` from MIT-licensed `Donkie/SpoolmanDB` (`328` genuine Bambu Lab products).
+- `retail_price_cad_cents` is `NULL` and `sku` / `colour_code` / `supplier_url` are empty strings — **zero fabricated pricing or SKUs**.
+
+## Planned Future Tables (Stages 3–6)
+
 - **Stage 3:** `quote_files` (Google Drive file IDs, SHA-256, expiry), `slicer_imports`
 - **Stage 4:** `orders`, `order_events`, `payments`, `notification_logs`
 - **Stage 5:** `printer_telemetry_snapshots`, `print_jobs`
 - **Stage 6:** `expenses`, `labour_logs`, `maintenance_logs`
-
-## Privacy & Integrity Guarantees
-
-- Customer tracking tokens are stored **only as SHA-256 hashes** — a database dump cannot expose live private tracking URLs.
-- `quotes.pricing_version_id` uses `ON DELETE RESTRICT` and stores `pricing_snapshot_json` so historic quotes are never retroactively altered by pricing changes.
-- `business_settings.privatePickupAddress` and `interacEmail` are stripped from `GET /api/public/config`.

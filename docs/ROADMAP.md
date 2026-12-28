@@ -8,8 +8,8 @@
   - `@cv3dp/api`: D1 schema (`0001_initial.sql`), PBKDF2-SHA256 admin auth, HttpOnly sessions, CSRF origin check, D1 rate limiting, Turnstile verification, strict public/private config separation, immutable pricing versioning, audit logging.
   - `@cv3dp/web`: Mobile-first Vanilla CSS light/dark storefront (`/`, `/estimate`, `/quote`, `/materials`, `/track`, `/policies`) and iPhone-first Admin Dashboard (`/admin`, `/admin/quotes`, `/admin/pricing`, `/admin/printers`, `/admin/settings`).
   - Automated unit, API integration, and Playwright E2E tests (desktop + 390px iPhone).
-- **Stage 2 — Filament Catalogue & Physical Spool Inventory** ⏳ Planned
-  - Seed official Bambu Lab catalogue from `SpoolmanDB`, CSV/Excel import preview & validation, physical spools, quick iPhone adjustments (`%` / grams / tare scale), personal print deduction, atomic spool reservations (`15%` configurable reserve), and live customer-facing colour availability.
+- **Stage 2 — Filament Catalogue & Physical Spool Inventory** ✅ Complete
+  - Seeded 328 genuine Bambu Lab products from MIT-licensed `SpoolmanDB` (zero invented prices/SKUs), CSV/Excel import preview & validation + template/backup export, individual physical spools, iPhone quick adjustments (`%`, slider, grams, tare scale, business/personal/failed print), reliability-ranked overwrite guards, append-only ledger, allocation planner, atomic SQLite-trigger reservations (`15%` / `100%` / custom), and live public `/materials` + `/quote` colour availability.
 - **Stage 3 — Google Drive Uploads, 3D Preview & Quote Workbench** ⏳ Planned
   - Private 5 TB Google Drive file uploads (`.stl`, `.3mf`, `.obj`, `.step`), lazy-loaded Three.js 3D preview (`.stl`/`.3mf`/`.obj`), browser-side sliced `.gcode.3mf` parser (`fflate`), browser-side `Tesseract.js` screenshot OCR with dark-mode inversion, manual fallback, special-order pricing workflow, and 1-tap quote approval.
 - **Stage 4 — Order Management, e-Transfer Payments & Notifications** ⏳ Planned

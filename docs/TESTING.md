@@ -9,8 +9,10 @@
    - Command: `pnpm test:api`
    - Runs `migrations/0001_initial.sql` against an in-memory SQLite DB matching D1's prepared statement / batch API.
    - Covers: health check, strict public config scrubbing (no private pickup address or e-Transfer email), server-authoritative estimate calculation, quote creation validation (IP rights, policy consent, unsafe URL rejection), Turnstile gate, rate limiting (`429`), tracking token SHA-256 lookup & privacy, admin PBKDF2 login/logout/auth rejection (`401`), CSRF origin rejection (`403`), immutable pricing rule versioning (v2 update does not alter v1 quote snapshot), settings persistence, and audit logging.
-3. **Browser End-to-End Tests (`tests/e2e/stage1.spec.ts`) — `playwright-core` + System Chrome**
-   - Starts built SPA + API via `wrangler dev --local` on a local port, executes real browser flows across Desktop (`1280×800`) and iPhone (`390×844`) viewports, checks zero console/page errors, zero horizontal overflow, light/dark theme toggle, estimate math, MakerWorld quote submission + tracking link lookup, admin login rejection & success, quote review & notes, and pricing versioning immutability.
+3. **Browser End-to-End Tests (`tests/e2e/stage1.spec.ts` & `tests/e2e/stage2.spec.ts`) — `playwright-core` + System Chrome**
+   - Starts built SPA + API via `wrangler dev --local` on port `8787`, executes real browser flows across Desktop (`1280×800`) and iPhone (`390×844`) viewports, checks zero console/page errors and zero horizontal overflow.
+   - `stage1.spec.ts`: light/dark theme toggle, `$20`/`$90` estimate math, server verify, MakerWorld quote submission + tracking lookup, admin auth rejection & success, quote review, pricing v2 snapshot immutability.
+   - `stage2.spec.ts`: seeded Bambu Lab catalogue, custom brand creation, 2 physical spools, kitchen scale `gross - tare`, personal print deduction + history badge, CSV bulk import preview/commit, allocation planner + atomic reservation + release, public `/materials` live badges, prefilled `/quote`, and iPhone `More` bottom sheet.
 
 ## Running Everything
 
@@ -20,4 +22,5 @@ pnpm test
 pnpm build
 pnpm db:migrate:local
 pnpm test:e2e
+pnpm test:e2e:stage2
 ```
