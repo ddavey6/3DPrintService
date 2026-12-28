@@ -1,3 +1,4 @@
+import { sanitizeSpreadsheetCell } from '@cv3dp/core';
 import Papa from 'papaparse';
 import readXlsxFile from 'read-excel-file/browser';
 import writeXlsxFile, { type Row } from 'write-excel-file/browser';
@@ -94,7 +95,14 @@ function triggerDownload(blob: Blob, filename: string) {
 }
 
 export function downloadCsv(filename: string, headers: readonly string[], rows: SpreadsheetRow[]) {
-  const csv = Papa.unparse(rows, { columns: [...headers] });
+  const safeRows = rows.map((r) => {
+    const out: SpreadsheetRow = {};
+    for (const h of headers) {
+      out[h] = sanitizeSpreadsheetCell(r[h]);
+    }
+    return out;
+  });
+  const csv = Papa.unparse(safeRows, { columns: [...headers] });
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   triggerDownload(blob, filename);
 }
@@ -105,14 +113,14 @@ export async function downloadXlsx(
   rows: SpreadsheetRow[],
 ) {
   const sheetData: Row[] = [
-    headers.map((h) => ({ value: h, fontWeight: 'bold' as const })),
+    headers.map((h) => ({ value: String(sanitizeSpreadsheetCell(h)), fontWeight: 'bold' as const })),
     ...rows.map((r) =>
       headers.map((h) => {
-        const v = r[h];
-        if (typeof v === 'number' && Number.isFinite(v)) {
-          return { type: Number, value: v };
+        const safe = sanitizeSpreadsheetCell(r[h]);
+        if (typeof safe === 'number') {
+          return { type: Number, value: safe };
         }
-        return { type: String, value: v === null || v === undefined ? '' : String(v) };
+        return { type: String, value: safe };
       }),
     ),
   ];
@@ -128,14 +136,14 @@ export interface MultiSheetExportDef {
 export async function downloadMultiSheetXlsx(filename: string, sheets: MultiSheetExportDef[]) {
   const payload = sheets.map((s) => {
     const data: Row[] = [
-      s.headers.map((h) => ({ value: h, fontWeight: 'bold' as const })),
+      s.headers.map((h) => ({ value: String(sanitizeSpreadsheetCell(h)), fontWeight: 'bold' as const })),
       ...s.rows.map((r) =>
         s.headers.map((h) => {
-          const v = r[h];
-          if (typeof v === 'number' && Number.isFinite(v)) {
-            return { type: Number, value: v };
+          const safe = sanitizeSpreadsheetCell(r[h]);
+          if (typeof safe === 'number') {
+            return { type: Number, value: safe };
           }
-          return { type: String, value: v === null || v === undefined ? '' : String(v) };
+          return { type: String, value: safe };
         }),
       ),
     ];

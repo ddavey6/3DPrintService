@@ -873,7 +873,7 @@ export function AdminOrdersPage() {
                     </button>
                   )}
                   {canMove('cancelled') && (
-                    <button id="order-action-cancel" type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void handleTransition('cancelled')}>
+                    <button id="order-action-cancel" type="button" className="btn btn-danger-outline btn-sm" disabled={busy} onClick={() => void handleTransition('cancelled')}>
                       Cancel Order
                     </button>
                   )}

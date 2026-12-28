@@ -207,8 +207,13 @@ export function AdminDashboardPage() {
         )}
       </div>
 
-      <div className="callout callout-info small">
-        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · Month revenue <strong>{formatCad(data.counts.monthlyRevenueCents ?? 0)}</strong> · {data.counts.printerCount} printers configured · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails sent today. Operating expenses, maintenance, labour tracking, and BC PST/GST financial reports (Stage 6) are active. Next up: Stage 7 security audit &amp; launch readiness.
+      <div className="callout callout-info small row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+        <span>
+          <strong>Studio health:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · Month revenue <strong>{formatCad(data.counts.monthlyRevenueCents ?? 0)}</strong> · {data.counts.printerCount} printers · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails today.
+        </span>
+        <Link to="/admin/settings" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+          Settings &amp; Backup →
+        </Link>
       </div>
     </div>
   );

@@ -347,7 +347,7 @@ export function QuoteRequestPage() {
         </div>
 
         <p className="xsmall soft">
-          Automated email &amp; push notifications are scheduled for Stage 4 — for now, bookmark your tracking link above.
+          We email status updates when notifications are enabled — please also bookmark your private tracking link above to check progress anytime.
         </p>
       </div>
     );

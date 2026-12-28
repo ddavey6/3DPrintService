@@ -1528,7 +1528,7 @@ export function AdminInventoryPage() {
               Confirm Consumption ({consumeActualG} g)
             </button>
             <p className="xsmall soft">
-              Full realized spool cost accounting and profit reporting arrive in Stage 6.
+              Realized spool costs and profit margins are tracked automatically in Reports &amp; Tax.
             </p>
           </div>
         </div>

@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { BusinessSettings } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
-import { api } from '../../api/client.ts';
+import {
+  api,
+  type AdminBackupVerifyResponse,
+  type AdminSecurityStatusResponse,
+} from '../../api/client.ts';
 import { usePublicConfig } from '../../context/ConfigContext.tsx';
 
 export function AdminSettingsPage() {
@@ -11,11 +15,34 @@ export function AdminSettingsPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [secStatus, setSecStatus] = useState<AdminSecurityStatusResponse | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [backupErr, setBackupErr] = useState<string | null>(null);
+  const [verifyResult, setVerifyResult] = useState<AdminBackupVerifyResponse | null>(null);
+  const [cleanupBusy, setCleanupBusy] = useState(false);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwMsg, setPwMsg] = useState<string | null>(null);
+  const [pwErr, setPwErr] = useState<string | null>(null);
+
+  const loadSecurityStatus = () =>
+    api
+      .getSecurityStatus()
+      .then((res) => setSecStatus(res))
+      .catch(() => {
+        // Non-blocking for settings editing
+      });
+
   useEffect(() => {
     api
       .getSettings()
       .then((res) => setSettings(res.settings))
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load settings.'));
+    void loadSecurityStatus();
   }, []);
 
   const handleSave = async () => {
@@ -32,6 +59,95 @@ export function AdminSettingsPage() {
       setError(err instanceof Error ? err.message : 'Unable to save settings.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportBackup = async () => {
+    setBackupBusy(true);
+    setBackupMsg(null);
+    setBackupErr(null);
+    try {
+      const { blob, filename } = await api.exportBackupJson();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBackupMsg(`Downloaded studio backup ${filename} (secrets & tokens excluded).`);
+      await loadSecurityStatus();
+    } catch (err) {
+      setBackupErr(err instanceof Error ? err.message : 'Backup export failed.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleVerifyBackupFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBackupBusy(true);
+    setBackupMsg(null);
+    setBackupErr(null);
+    setVerifyResult(null);
+    try {
+      const text = await file.text();
+      const res = await api.verifyBackupJson(text);
+      setVerifyResult(res);
+      if (res.valid && res.checksumMatch) {
+        setBackupMsg(`Backup verified: SHA-256 checksum matches (schema v${res.schemaVersion}).`);
+      } else {
+        setBackupErr(res.warnings?.[0] ?? 'Backup verification failed.');
+      }
+    } catch (err) {
+      setBackupErr(err instanceof Error ? err.message : 'Could not verify backup file.');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleCleanupExpiredFiles = async () => {
+    setCleanupBusy(true);
+    setBackupMsg(null);
+    setBackupErr(null);
+    try {
+      const res = await api.cleanupExpiredFiles();
+      setBackupMsg(`Expired file retention check complete — purged ${res.deletedCount} file(s).`);
+      await loadSecurityStatus();
+    } catch (err) {
+      setBackupErr(err instanceof Error ? err.message : 'Failed to purge expired files.');
+    } finally {
+      setCleanupBusy(false);
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setPwMsg(null);
+    setPwErr(null);
+    if (newPassword.length < 12) {
+      setPwErr('New password must be at least 12 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwErr('New password confirmation does not match.');
+      return;
+    }
+    setPwBusy(true);
+    try {
+      const res = await api.changeAdminPassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwMsg(res.message);
+      await loadSecurityStatus();
+    } catch (err) {
+      setPwErr(err instanceof Error ? err.message : 'Unable to change password.');
+    } finally {
+      setPwBusy(false);
     }
   };
 
@@ -486,6 +602,191 @@ export function AdminSettingsPage() {
         >
           {saving ? 'Saving Settings...' : 'Save Settings'}
         </button>
+      </div>
+
+      <div id="backup-security-panel" className="panel stack">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <h2>Backup, Data Retention &amp; Security</h2>
+            <p className="xsmall muted">
+              Download safe JSON snapshots (passwords, session hashes, and private links excluded), verify backup checksums, purge expired files, and rotate your owner password.
+            </p>
+          </div>
+          <span className="badge badge-ok">$0 Zero-Billing Safeguards</span>
+        </div>
+
+        {secStatus && (
+          <div className="security-status-grid">
+            <div className="panel-subtle stack-sm" style={{ gap: '4px', padding: '12px' }}>
+              <span className="xsmall soft">Environment</span>
+              <strong className="mono small">{secStatus.environment}</strong>
+            </div>
+            <div className="panel-subtle stack-sm" style={{ gap: '4px', padding: '12px' }}>
+              <span className="xsmall soft">File Storage</span>
+              <strong className="mono small">{secStatus.storageProvider}</strong>
+            </div>
+            <div className="panel-subtle stack-sm" style={{ gap: '4px', padding: '12px' }}>
+              <span className="xsmall soft">Bot Protection</span>
+              <strong className="small">
+                {secStatus.turnstileEnabled
+                  ? 'Turnstile Active'
+                  : secStatus.turnstileBypassActive
+                    ? 'Local Bypass'
+                    : 'Needs Keys'}
+              </strong>
+            </div>
+            <div className="panel-subtle stack-sm" style={{ gap: '4px', padding: '12px' }}>
+              <span className="xsmall soft">Brevo Daily Email Cap</span>
+              <strong className="mono small">
+                {secStatus.brevoSentToday} / {secStatus.brevoDailyLimit}
+              </strong>
+            </div>
+            <div className="panel-subtle stack-sm" style={{ gap: '4px', padding: '12px' }}>
+              <span className="xsmall soft">Active Admin Sessions</span>
+              <strong className="mono small">{secStatus.activeAdminSessions}</strong>
+            </div>
+            <div className="panel-subtle stack-sm" style={{ gap: '4px', padding: '12px' }}>
+              <span className="xsmall soft">Expired Customer Files</span>
+              <strong className="mono small">{secStatus.expiredFileCount}</strong>
+            </div>
+          </div>
+        )}
+
+        {backupMsg && <div className="callout callout-ok small">{backupMsg}</div>}
+        {backupErr && <div className="callout callout-danger small">{backupErr}</div>}
+
+        <div className="row" style={{ flexWrap: 'wrap', gap: '10px' }}>
+          <button
+            id="backup-export-btn"
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={backupBusy}
+            onClick={() => void handleExportBackup()}
+          >
+            {backupBusy ? 'Working...' : 'Download Studio Backup (.json)'}
+          </button>
+
+          <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
+            Verify Backup File
+            <input
+              id="backup-verify-input"
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              disabled={backupBusy}
+              onChange={(e) => void handleVerifyBackupFile(e)}
+            />
+          </label>
+
+          <button
+            id="cleanup-expired-files-btn"
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={cleanupBusy}
+            onClick={() => void handleCleanupExpiredFiles()}
+          >
+            {cleanupBusy ? 'Purging...' : 'Purge Expired Customer Files'}
+          </button>
+        </div>
+
+        {verifyResult && (
+          <div
+            id="backup-verify-result"
+            className="panel-subtle stack-sm small"
+            style={{ padding: '12px' }}
+          >
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: '6px' }}>
+              <strong>Checksum &amp; Structure Check</strong>
+              <span className={`badge ${verifyResult.valid && verifyResult.checksumMatch ? 'badge-ok' : 'badge-danger'}`}>
+                {verifyResult.valid && verifyResult.checksumMatch ? 'Verified Match' : 'Failed'}
+              </span>
+            </div>
+            <div className="xsmall muted mono">
+              Schema v{verifyResult.schemaVersion ?? '?'} · Exported: {verifyResult.exportedAt ?? 'unknown'} · Tables: {Object.keys(verifyResult.tableCounts).length} · Rows: {Object.values(verifyResult.tableCounts).reduce((a, b) => a + b, 0)}
+            </div>
+            {verifyResult.warnings.length > 0 && (
+              <div className="xsmall" style={{ color: 'var(--color-danger-ink)' }}>
+                {verifyResult.warnings.join(' ')}
+              </div>
+            )}
+          </div>
+        )}
+
+        {secStatus?.lastBackupExportAt && (
+          <p className="xsmall soft">
+            Last JSON backup exported: <span className="mono">{secStatus.lastBackupExportAt}</span>
+          </p>
+        )}
+
+        {secStatus && secStatus.zeroBillingSafeguards.length > 0 && (
+          <div className="panel-subtle stack-sm" style={{ padding: '12px' }}>
+            <strong className="xsmall" style={{ textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--color-ink-soft)' }}>
+              Active Zero-Billing Safeguards
+            </strong>
+            <div className="stack-sm" style={{ gap: '4px' }}>
+              {secStatus.zeroBillingSafeguards.map((s) => (
+                <div key={s.id} className="xsmall row" style={{ gap: '8px', flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+                  <span style={{ color: 'var(--color-ok-ink)', fontWeight: 700, flexShrink: 0 }}>✓</span>
+                  <span>{s.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <form id="change-password-form" className="panel-subtle stack-sm" style={{ padding: '14px' }} onSubmit={handleChangePassword}>
+          <h3>Rotate Owner Password</h3>
+          <p className="xsmall muted">
+            Updating your password immediately revokes all other signed-in admin sessions while keeping this browser signed in.
+          </p>
+          {pwMsg && <div className="callout callout-ok small">{pwMsg}</div>}
+          {pwErr && <div className="callout callout-danger small">{pwErr}</div>}
+          <div className="grid-3">
+            <div className="field">
+              <label htmlFor="pw-current">Current Password</label>
+              <input
+                id="pw-current"
+                className="input"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="pw-new">New Password (12+ chars)</label>
+              <input
+                id="pw-new"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="pw-confirm">Confirm New Password</label>
+              <input
+                id="pw-confirm"
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+          <div>
+            <button id="change-password-btn" type="submit" className="btn btn-secondary btn-sm" disabled={pwBusy}>
+              {pwBusy ? 'Updating Password...' : 'Update Password'}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   );

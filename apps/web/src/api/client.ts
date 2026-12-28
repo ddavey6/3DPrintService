@@ -1519,6 +1519,38 @@ export const api = {
     if (params.endDate) qs.set('endDate', params.endDate);
     return apiRequest<AdminReportSummaryResponse>(`/api/admin/reports/summary?${qs.toString()}`);
   },
+  // Stage 7: Security Safeguards, Backup/Verify & Password Rotation
+  getSecurityStatus: () =>
+    apiRequest<AdminSecurityStatusResponse>('/api/admin/security/status'),
+  exportBackupJson: async (): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetch('/api/admin/backup/export', { credentials: 'include' });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(data.error || `Backup export failed (${res.status}).`);
+    }
+    const cd = res.headers.get('content-disposition') ?? '';
+    const match = /filename="([^"]+)"/i.exec(cd);
+    const filename = match?.[1] ?? `cv3dp-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    return { blob: await res.blob(), filename };
+  },
+  verifyBackupJson: async (rawJsonText: string): Promise<AdminBackupVerifyResponse> => {
+    const res = await fetch('/api/admin/backup/verify', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: rawJsonText,
+    });
+    const data = (await res.json().catch(() => ({}))) as AdminBackupVerifyResponse & { error?: string };
+    if (!res.ok && typeof data.valid !== 'boolean') {
+      throw new Error(data.error || `Backup verification failed (${res.status}).`);
+    }
+    return data;
+  },
+  changeAdminPassword: (body: { currentPassword: string; newPassword: string }) =>
+    apiRequest<{ ok: boolean; message: string }>('/api/admin/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
 
 export interface AdminExpense {
@@ -1682,4 +1714,34 @@ export interface AdminReportSummaryResponse {
     labour: Array<Record<string, unknown>>;
     inventory: Array<Record<string, unknown>>;
   };
+}
+
+export interface AdminSecurityStatusResponse {
+  environment: string;
+  storageProvider: string;
+  turnstileEnabled: boolean;
+  turnstileBypassActive: boolean;
+  brevoConfigured: boolean;
+  brevoSentToday: number;
+  brevoDailyLimit: number;
+  brevoSoftCap: number;
+  ntfyConfigured: boolean;
+  sessionSecretConfigured: boolean;
+  activeAdminSessions: number;
+  expiredFileCount: number;
+  lastBackupExportAt: string | null;
+  tableRowCounts: Record<string, number>;
+  zeroBillingSafeguards: Array<{ id: string; label: string; active: boolean }>;
+}
+
+export interface AdminBackupVerifyResponse {
+  valid: boolean;
+  checksumMatch: boolean;
+  schemaVersion: number | null;
+  exportedAt: string | null;
+  checksumSha256?: string;
+  tableCounts: Record<string, number>;
+  missingTables: string[];
+  unexpectedSecretsFound: string[];
+  warnings: string[];
 }

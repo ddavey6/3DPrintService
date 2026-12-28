@@ -241,13 +241,13 @@ export function HomePage() {
                 </span>
               </div>
               <p className="small muted">{p.notes}</p>
-              <div className="row xsmall mono soft" style={{ marginTop: '4px' }}>
-                <span>
+              <div className="spec-pill-row">
+                <span className="spec-pill">
                   Single: {p.buildVolumeSingle.x}×{p.buildVolumeSingle.y}×{p.buildVolumeSingle.z} mm
                 </span>
                 {p.buildVolumeDual && (
-                  <span>
-                    · Dual: {p.buildVolumeDual.x}×{p.buildVolumeDual.y}×{p.buildVolumeDual.z} mm
+                  <span className="spec-pill">
+                    Dual: {p.buildVolumeDual.x}×{p.buildVolumeDual.y}×{p.buildVolumeDual.z} mm
                   </span>
                 )}
               </div>

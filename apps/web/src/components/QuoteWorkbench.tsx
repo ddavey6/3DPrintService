@@ -295,19 +295,28 @@ export function QuoteWorkbench({
             quantitiesAlreadyMultiplied: true,
             hours: String(Math.floor(mins / 60)),
             minutes: String(mins % 60),
-            filaments: p.filaments.map((f) => ({
-              key: seq++,
-              materialCode: f.materialCode,
-              colourName: f.colourName ?? '',
-              productId: '',
-              totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
-              modelGrams: '',
-              supportGrams: '',
-              flushedGrams: '',
-              primeTowerGrams: '',
-              brimGrams: '',
-              showBreakdown: false,
-            })),
+            filaments: p.filaments.map((f, fIdx) => {
+              const reqAtIdx = detail.quote.materials[fIdx];
+              const matchedReq =
+                (reqAtIdx && reqAtIdx.materialCode === f.materialCode ? reqAtIdx : null) ??
+                detail.quote.materials.find((m) => m.materialCode === f.materialCode && m.productId) ??
+                null;
+              const slicerColour = (f.colourName ?? '').trim();
+              const isBareHex = /^#?[0-9a-f]{6,8}$/i.test(slicerColour);
+              return {
+                key: seq++,
+                materialCode: f.materialCode,
+                colourName: !slicerColour || isBareHex ? (matchedReq?.colourName ?? slicerColour) : slicerColour,
+                productId: matchedReq?.productId ? String(matchedReq.productId) : '',
+                totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
+                modelGrams: '',
+                supportGrams: '',
+                flushedGrams: '',
+                primeTowerGrams: '',
+                brimGrams: '',
+                showBreakdown: false,
+              };
+            }),
           };
         });
         setNextKey(seq);
