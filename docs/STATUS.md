@@ -1,7 +1,7 @@
 # Implementation Status
 
-**Last Updated:** 2026-12-27 (Stage 3 + Pacific Studio UI redesign verified locally)
-**Active Stage:** Ready for Stage 4 — Order Management, Interac e-Transfer Payments, Pickup Release & Notifications
+**Last Updated:** 2026-12-28 (Stage 4 complete and verified locally)
+**Active Stage:** Ready for Stage 5 — Bambu Lab Read-Only Integration Proof of Concept (plus optional UI fine-tuning pass)
 
 ## Completed
 
@@ -9,39 +9,33 @@
 - **Stage 1 — Foundation:** Monorepo, CI, docs, `@cv3dp/core` integer-cent pricing/tax/deposit engine & 22-state machine, Worker API + D1 `0001_initial.sql`, PBKDF2 admin auth, CSRF/rate-limit/Turnstile guards, public storefront, iPhone-first admin dashboard.
 - **Stage 2 — Filament Catalogue, Physical Spools & Atomic Reservations:** `0002_inventory.sql` (atomic reservation triggers), `0003_seed_bambu_catalogue.sql` (328 genuine Bambu Lab products from MIT-licensed `SpoolmanDB`), live public `/materials` + `/quote` colour availability, `/admin/inventory` (6-mode quick adjust, history ledger, allocation planner, CSV/Excel import/export), `/admin/catalogue`.
 - **Stage 3 — Google Drive Uploads, 3D Preview & Quote Workbench:**
-  - `0004_stage3_files_and_workbench.sql` (`quote_files`, local-dev `quote_file_chunks`, `slicer_imports`, encrypted `public_token_enc`, approved quote snapshot fields).
-  - Pure-fetch `GoogleDriveStorageAdapter` (OAuth2 refresh + Drive v3 resumable upload + download/delete; setup guide in `docs/STORAGE_GOOGLE_DRIVE.md`) plus local-only `LocalD1ChunkedStorageAdapter` gated strictly to `ENVIRONMENT === 'local'`.
-  - `@cv3dp/core`: `files.ts` (STL/OBJ/STEP/3MF validation, O(entries) ZIP central-directory bomb guard, filename sanitizer, X2D/A1 Mini fit check), `slicer-parser.ts` (selective-decompression Bambu `.gcode.3mf`, unsliced `.3mf`, `.gcode` parser), `ocr-parser.ts` (Bambu Studio OCR text parser with double-count guard).
-  - API: `POST /api/public/quotes/:token/files`, enriched `GET /api/public/quotes/:token` (public metadata + rendered e-Transfer deposit instructions, never `storageKey` or `privatePickupAddress`), `POST /api/public/quotes/:token/accept`, admin `download`/`delete`/`cleanup-expired`/`recalculate` (live stock + printer compatibility)/`approve` (`PROCUREMENT_EXCEEDS_TOTAL` `409` guard).
-  - Web: lazy-loaded `ModelPreview3D.tsx` (Three.js `.stl`/`.3mf`/`.obj`, on-demand WebGL rendering, X2D/A1 Mini fit badges, scale presets, WebGL thumbnail fallback), lazy `Tesseract.js` `screenshot-ocr.ts` (dark-mode auto-inversion + 2× upscale), `QuoteWorkbench.tsx`, upgraded `/quote`, `/admin/quotes`, and `/track/:token`.
-  - **Real bugs caught & fixed during Stage 3 visual E2E review:**
-    1. Unreplaced `{{AMOUNT}}`, `{{INTERAC_EMAIL}}`, `{{REFERENCE}}` placeholders in e-Transfer instructions card — interpolated server-side in `public.ts` (`GET` + `accept`) and regression-checked in `stage3.spec.ts`.
-    2. Mobile `390px` right-edge clipping in `.admin-quotes-grid` / `.workbench-plate` (masked by `overflow-x: hidden`) — fixed with `minmax(0, 1fr)`, `min-width: 0; max-width: 100%`, wider desktop workbench column, and panel `maxRight` assertion in `stage3.spec.ts`.
-    3. `"Loading 3D mesh..."` overlay lingering for one frame over the rendered model — fixed by rendering the first frame before publishing dimensions.
-    4. `onDimensionsMeasured` remaining inside `ModelPreview3D.tsx` `useEffect` deps caused re-parse loops on the 334,510-triangle `.3mf` mesh + continuous 60fps RAF starved software WebGL — fixed by removing the callback from deps and switching to on-demand rendering (`controls.enableDamping = false`).
+  - `0004_stage3_files_and_workbench.sql`, pure-fetch `GoogleDriveStorageAdapter` (`docs/STORAGE_GOOGLE_DRIVE.md`) + local-only D1 chunked adapter, `@cv3dp/core` file/ZIP-bomb/slicer/OCR parsers, lazy Three.js `ModelPreview3D.tsx`, lazy `Tesseract.js` OCR, `QuoteWorkbench.tsx`, quote acceptance & rendered e-Transfer deposit instructions.
 - **UI Redesign — "Pacific Studio" Light-First Design System (`docs/DESIGN_SYSTEM.md`):**
-  - Replaced beige/dark boxy styling with crisp sunlit coastal palette (`#f7fafc` canvas, ocean teal `#0d8a82`, Comox sky `#0284c7`, warm coral `#ea6337`, deep navy `#0f2438`), layered soft shadows, frosted-glass headers & mobile bottom nav, and pill CTAs.
-  - Defaulted `apps/web/index.html` strictly to light mode unless the user explicitly toggles dark mode; loaded `Outfit` display headings alongside `Plus Jakarta Sans` and `JetBrains Mono`.
-  - Generated and optimized bespoke hero studio photo (`apps/web/public/hero-studio.webp`, 91 KB); added shared zero-dependency `BrandMark` & SVG icons (`apps/web/src/components/Icons.tsx`).
-  - Split `/quote` into 3 elevated stepped cards, upgraded `/materials` to 40px glossy swatches, brightened `ModelPreview3D.tsx` studio lighting/grid (`#eef6fa` light / `#111d27` dark), added KPI icon badges & wrapping mobile workbench buttons (`.workbench-plate .btn`).
-  - Updated the standalone interactive HTML preview artifact (`comox_valley_3d_printing_preview.html`) to match Pacific Studio.
+  - Sunlit coastal light-first palette (`#f7fafc`, ocean teal `#0d8a82`, sky `#0284c7`, coral `#ea6337`, navy `#0f2438`), `Outfit` + `Plus Jakarta Sans` + `JetBrains Mono`, `apps/web/public/hero-studio.webp` (91 KB), zero-dep `Icons.tsx`.
+- **Stage 4 — Order Management, Interac e-Transfer Payments, Pickup Release & Notifications:**
+  - `@cv3dp/core`: `payments.ts` (`computePaymentSummary`, `shouldReleasePickupAddress`, `renderNotificationTemplate`, `computePickupDeadlineIso`, `computeBcSupplyDateIso`), notification defaults & schemas (including `deposit_confirmed` and `order_completed` in `adminManualNotifySchema`).
+  - D1 migration `0005_stage4_orders_payments_notifications.sql`: 13 lifecycle/BC compliance columns on `quotes`, append-only `payments` ledger, and `notification_logs` audit/dedupe/daily-cap table.
+  - Pure-fetch notification service (`apps/api/src/lib/notifications.ts`, setup guide in `docs/NOTIFICATIONS.md`): Brevo Free (`300/day`, `285/day` UTC soft cap) + `ntfy.sh` free iPhone push with ASCII `Title` sanitization, deduplication cooldowns, and graceful `skipped_unconfigured` fallback.
+  - API routes (`apps/api/src/routes/orders.ts` + wired `admin.ts`, `workbench.ts`, `public.ts`): hard deposit gate (`409 DEPOSIT_REQUIRED`), completion balance gate (`409 OUTSTANDING_BALANCE`), over-refund gate (`409 REFUND_EXCEEDS_PAID`), manual pickup-email privacy gate (`409 PICKUP_NOT_READY`), atomic auto-reserve on deposit confirmation, trigger-backed filament consumption at `ready_for_pickup`, release on cancel/refund, failed-print waste logging, immutable BC BPCPA `acceptance_snapshot_json` + `bc_supply_date`, strict pickup address release on `GET /api/public/quotes/:token`, and `POST /api/public/quotes/:token/pickup-request`.
+  - Web UI: `/admin/orders` (`AdminOrdersPage.tsx`), `/admin/notifications` (`AdminNotificationsPage.tsx`), upgraded `TrackOrderPage.tsx` (BC disclosure box, payment summary, privacy-gated `#pickup-instructions-card` + pickup window form, filament ETA, customer timeline), `AdminDashboardPage.tsx`, `AdminQuotesPage.tsx` (`Manage Order & Payments →`), `AdminSettingsPage.tsx` (editable email templates & toggles), and `AdminLayout.tsx` (kept `"Filament Catalogue"` inside mobile `More` sheet).
+  - Updated standalone interactive preview artifact (`comox_valley_3d_printing_preview.html`) with Stage 4 `Orders & Payments`, `Notifications`, BC disclosure, and pickup-address privacy demo.
 
-## Verification Evidence (2026-12-27, post-UI redesign)
+## Verification Evidence (2026-12-28, Stage 4)
 
 - `pnpm typecheck`: **Passed** (0 errors across `@cv3dp/core`, `@cv3dp/api`, `@cv3dp/web`).
-- `pnpm test:unit`: **50 / 50 passed**.
-- `pnpm test:api`: **12 / 12 passed**.
-- `pnpm build`: **Passed** (Vite 8; `dist/hero-studio.webp` bundled; `index-Y6ndVgGV.css` `34.22 kB` / `6.72 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`).
-- `pnpm db:migrate:local`: **Passed** (`0001`–`0004` on fresh local Wrangler D1 `4.177.0`).
-- `pnpm test:e2e` (Stage 1) & `pnpm test:e2e:stage2` (Stage 2): **PASSED** (`desktop 1280×800` + `iPhone 390×844`).
-- `pnpm test:e2e:stage3` (Stage 3): **PASSED** on fresh local D1 (`desktop 1280×800` + `iPhone 390×844`, strict `maxRight` overflow check passed, real `Knitted_Bauble_Daniel.3mf` previewed at `89.5 × 87.8 × 98.7 mm · 334,510 tris`).
-- Standalone HTML preview artifact: verified in headless Chrome (`1280×800` and `390×844`, zero overflow, zero console/page errors, visual screenshots inspected).
+- `pnpm test:unit`: **56 / 56 passed** (7 test files, incl. `payments.test.ts`).
+- `pnpm test:api`: **15 / 15 passed** (4 test files, incl. `stage4.test.ts` with mocked Brevo/`ntfy` and `PICKUP_NOT_READY` guard).
+- `pnpm build`: **Passed** (Vite 8; `index-Y6ndVgGV.css` `34.22 kB` / `6.72 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`).
+- `pnpm db:migrate:local`: **Passed** (`0001`–`0005` on fresh local Wrangler D1).
+- `pnpm test:e2e`, `pnpm test:e2e:stage2`, `pnpm test:e2e:stage3`, `pnpm test:e2e:stage4`: **ALL 4 PASSED** on fresh local D1 (`desktop 1280×800` + `iPhone 390×844`, zero console/page errors, zero horizontal overflow).
+- Visual screenshot inspection completed for `desktop-admin-orders.png`, `mobile-admin-orders.png`, `desktop-track-pickup.png`, and `desktop-admin-notifications.png`.
+- Standalone HTML preview artifact: verified in headless Chrome (`1280×800` and `390×844`, `HERO_IMG` intact, Stage 4 payment/privacy/notification demo exercised, zero console/page errors, zero overflow).
 
 ## Not Yet Active / Pending
 
-- No live Cloudflare Workers, D1 databases, or Google Drive OAuth secrets have been provisioned yet (requires owner approval / setup).
-- Stages 4–8 (Interac e-Transfer payment ledger, pickup address release at `ready_for_pickup`, Brevo free email + `ntfy` push notifications, Bambu Lab sync PoC, profitability reports, launch) are pending.
+- No live Cloudflare Workers, D1 databases, Google Drive OAuth secrets, Brevo API keys, or `ntfy` topics have been provisioned yet (requires owner approval / setup).
+- Stages 5–8 (Bambu Lab X2D / AMS 2 Pro / A1 Mini read-only sync PoC, operating costs & profitability reports, security audit & launch, optional future upgrades) are pending.
 
 ## Next Recommended Antigravity Model
 
-- **Stage 4:** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `High`; `Gemini Helium` at `High` on trial plans).
+- **Stage 5 (Bambu Lab PoC) & UI Fine-Tuning:** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `High`; `Gemini Helium` at `High` on trial plans).

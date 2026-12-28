@@ -46,8 +46,17 @@ Migrations live in `apps/api/migrations/` and run in sorted order.
 | `quote_file_chunks` | Local-dev storage fallback | Stores `384 KB` base64-encoded chunks strictly when `ENVIRONMENT === 'local'` and Google Drive secrets are absent. Staging/production never write binary uploads to D1. |
 | `slicer_imports` | Slicer / OCR import audit ledger | Tracks `source_type` (`sliced_3mf`, `unsliced_3mf`, `gcode`, `screenshot_ocr`, `manual`), `filename`, OCR `confidence`, `extracted_summary_json`, and `warnings_json`. |
 
-## Planned Future Tables (Stages 4–6)
+## Migration `0005_stage4_orders_payments_notifications.sql` (Stage 4)
 
-- **Stage 4:** `orders`, `order_events`, `payments`, `notification_logs`
+- Extends `quotes` with **13 lifecycle & BC compliance columns**: `deposit_confirmed_at`, `production_started_at`, `ready_for_pickup_at`, `pickup_scheduled_at`, `pickup_deadline_at`, `pickup_notes`, `completed_at`, `cancelled_at`, `cancellation_reason`, `filament_supplier_eta`, `bc_supply_date`, `acceptance_snapshot_json`, and `last_pickup_reminder_at`.
+  - Note: SQLite does not support `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, so `0005` uses standard `ALTER TABLE quotes ADD COLUMN ...` statements.
+
+| Table | Purpose | Key Design Notes |
+|---|---|---|
+| `payments` | Interac e-Transfer, cash & refund ledger | Append-only ledger keyed to `quote_id` (`ON DELETE RESTRICT`). Columns: `entry_type` (`deposit`, `partial_payment`, `final_balance`, `refund`), `method` (`interac_etransfer`, `cash_pickup`, `other`), `amount_cents` (positive integer), `currency` (`CAD`), `reference_code`, `payer_name`, `notes`, `received_at`, `recorded_by_user_id`, `created_at`. Indexed on `(quote_id, received_at DESC)` and `(received_at DESC)`. |
+| `notification_logs` | Delivery audit, dedupe & daily cap tracking | Tracks `quote_id` (nullable), `channel` (`email_brevo`, `push_ntfy`), `recipient_role` (`customer`, `admin`), `recipient_target`, `event_type`, `dedupe_key`, `subject`, `body_preview`, `status` (`sent`, `skipped_unconfigured`, `skipped_disabled`, `skipped_deduped`, `failed`), `provider_message_id`, `error_message`, `created_at`. Indexed for dedupe cooldown lookup and UTC daily Brevo counter (`285/day` soft cap). |
+
+## Planned Future Tables (Stages 5–6)
+
 - **Stage 5:** `printer_telemetry_snapshots`, `print_jobs`
 - **Stage 6:** `expenses`, `labour_logs`, `maintenance_logs`
