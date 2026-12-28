@@ -1,0 +1,53 @@
+name = "cv3dp-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[vars]
+ENVIRONMENT = "local"
+PUBLIC_BASE_URL = "http://127.0.0.1:8787"
+TURNSTILE_SITE_KEY = ""
+TURNSTILE_BYPASS_LOCAL = "true"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cv3dp-db-local"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# Dedicated staging environment (placeholder DB ID — replace before deploying)
+[env.staging]
+name = "cv3dp-api-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+PUBLIC_BASE_URL = "https://cv3dp-api-staging.YOUR-SUBDOMAIN.workers.dev"
+TURNSTILE_SITE_KEY = ""
+TURNSTILE_BYPASS_LOCAL = "false"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "cv3dp-db-staging"
+database_id = "REPLACE-WITH-STAGING-D1-ID"
+migrations_dir = "migrations"
+
+# Dedicated production environment (placeholder DB ID — replace before deploying)
+[env.production]
+name = "cv3dp-api-prod"
+
+[env.production.vars]
+ENVIRONMENT = "production"
+PUBLIC_BASE_URL = "https://cv3dp-api-prod.YOUR-SUBDOMAIN.workers.dev"
+TURNSTILE_SITE_KEY = ""
+TURNSTILE_BYPASS_LOCAL = "false"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "cv3dp-db-prod"
+database_id = "REPLACE-WITH-PROD-D1-ID"
+migrations_dir = "migrations"
