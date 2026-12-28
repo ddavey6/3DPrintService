@@ -1,0 +1,152 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { strToU8, zipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import { mapBambuMaterialToCode, parseBambuGcodeText, parseSlicerFile } from '../src/slicer-parser.ts';
+
+function buildSliced3mfFixture(sliceInfoXml: string, projectSettings: Record<string, unknown>, modelSettingsXml?: string): Uint8Array {
+  const entries: Record<string, Uint8Array> = {
+    '[Content_Types].xml': strToU8('<Types/>'),
+    '3D/3dmodel.model': strToU8('<model unit="millimeter"/>'),
+    'Metadata/slice_info.config': strToU8(sliceInfoXml),
+    'Metadata/project_settings.config': strToU8(JSON.stringify(projectSettings)),
+  };
+  if (modelSettingsXml) {
+    entries['Metadata/model_settings.config'] = strToU8(modelSettingsXml);
+  }
+  return zipSync(entries);
+}
+
+describe('slicer-parser', () => {
+  it('maps Bambu Lab filament strings cleanly to pricing codes', () => {
+    expect(mapBambuMaterialToCode('PLA', 'Bambu PLA Basic @BBL X2D 0.4 nozzle')).toBe('PLA_BASIC');
+    expect(mapBambuMaterialToCode('PLA', 'Bambu PLA Matte @BBL A1M')).toBe('PLA_MATTE');
+    expect(mapBambuMaterialToCode('PLA', 'Bambu PLA Silk+')).toBe('PLA_SILK');
+    expect(mapBambuMaterialToCode('PETG', 'Bambu PETG HF')).toBe('PETG_BASIC');
+    expect(mapBambuMaterialToCode('PETG', 'Bambu PETG Translucent')).toBe('PETG_TRANSLUCENT');
+    expect(mapBambuMaterialToCode('PLA-CF', 'Bambu PLA-CF')).toBe('PLA_CF');
+    expect(mapBambuMaterialToCode('PETG-CF')).toBe('PETG_CF');
+    expect(mapBambuMaterialToCode('PAHT-CF')).toBe('PA_CF');
+    expect(mapBambuMaterialToCode('TPU', 'TPU 95A HF')).toBe('TPU');
+    expect(mapBambuMaterialToCode('PC')).toBe('PC');
+    expect(mapBambuMaterialToCode('ABS')).toBe('ABS');
+    expect(mapBambuMaterialToCode('ASA')).toBe('ASA');
+  });
+
+  it('extracts multi-plate and multi-material stats from sliced .gcode.3mf without double counting', () => {
+    const sliceInfo = `<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <header>
+    <header_item key="X-BBL-Client-Type" value="slicer"/>
+    <header_item key="X-BBL-Client-Version" value="02.09.02.60"/>
+  </header>
+  <plate>
+    <metadata key="index" value="1"/>
+    <metadata key="prediction" value="14400"/>
+    <metadata key="weight" value="100.5"/>
+    <filament id="1" tray_info_idx="GFA00" type="PLA" color="#161616" used_m="27.2" used_g="80.5"/>
+    <filament id="2" tray_info_idx="GFA01" type="PLA" color="#F4F4F4" used_m="6.7" used_g="20.0"/>
+  </plate>
+  <plate>
+    <metadata key="index" value="2"/>
+    <metadata key="prediction" value="3600"/>
+    <metadata key="weight" value="25.0"/>
+    <filament id="3" tray_info_idx="GFG02" type="PETG" color="#0E6B5B" used_m="8.1" used_g="25.0"/>
+  </plate>
+</config>`;
+    const project = {
+      printer_model: 'Bambu Lab X2D',
+      print_settings_id: '0.20mm Standard @BBL X2D',
+      filament_type: ['PLA', 'PLA', 'PETG'],
+      filament_settings_id: ['Bambu PLA Basic', 'Bambu PLA Matte', 'Bambu PETG HF'],
+      filament_colour: ['#161616FF', '#F4F4F4FF', '#0E6B5BFF'],
+      layer_height: '0.2',
+      sparse_infill_density: '15%',
+      wall_loops: '3',
+      enable_support: '1',
+    };
+    const modelSettings = `<config><plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="Main Body"/></plate></config>`;
+
+    const result = parseSlicerFile('job.gcode.3mf', buildSliced3mfFixture(sliceInfo, project, modelSettings));
+    expect(result.fileFormat).toBe('bambu_sliced_3mf');
+    expect(result.hasSlicingStats).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(result.plates).toHaveLength(2);
+    expect(result.plates[0]!.name).toBe('Main Body');
+    expect(result.plates[0]!.quantitiesAlreadyMultiplied).toBe(true);
+    expect(result.plates[0]!.printTimeMinutes).toBe(240);
+    expect(result.plates[0]!.filaments[0]!.materialCode).toBe('PLA_BASIC');
+    expect(result.plates[0]!.filaments[0]!.totalGrams).toBe(80.5);
+    expect(result.plates[0]!.filaments[1]!.materialCode).toBe('PLA_MATTE');
+    expect(result.plates[0]!.filaments[1]!.totalGrams).toBe(20);
+    expect(result.plates[1]!.printTimeMinutes).toBe(60);
+    expect(result.plates[1]!.filaments[0]!.materialCode).toBe('PETG_BASIC');
+    expect(result.metadata.supportEnabled).toBe(true);
+  });
+
+  it('flags plate weight vs per-filament sum mismatch without double counting', () => {
+    const sliceInfo = `<config><plate>
+      <metadata key="index" value="1"/>
+      <metadata key="prediction" value="7200"/>
+      <metadata key="weight" value="150"/>
+      <filament id="1" type="PLA" used_g="120"/>
+    </plate></config>`;
+    const result = parseSlicerFile('mismatch.gcode.3mf', buildSliced3mfFixture(sliceInfo, {}));
+    expect(result.hasSlicingStats).toBe(true);
+    expect(result.warnings.some((w) => w.includes('differs from reported plate weight'))).toBe(true);
+    expect(result.plates[0]!.filaments[0]!.totalGrams).toBe(120);
+  });
+
+  it('detects unsliced Bambu .3mf project files cleanly', () => {
+    const sliceInfo = `<config><header>
+      <header_item key="X-BBL-Client-Type" value="slicer"/>
+      <header_item key="X-BBL-Client-Version" value="02.09.02.60"/>
+    </header></config>`;
+    const res = parseSlicerFile(
+      'unsliced.3mf',
+      buildSliced3mfFixture(sliceInfo, {
+        printer_model: 'Bambu Lab X2D',
+        filament_type: ['PLA', 'PLA'],
+        filament_colour: ['#79101AFF', '#EBDABAFF'],
+      }),
+    );
+    expect(res.fileFormat).toBe('bambu_unsliced_3mf');
+    expect(res.hasSlicingStats).toBe(false);
+    expect(res.metadata.printerModel).toBe('Bambu Lab X2D');
+    expect(res.metadata.configuredFilaments[0]?.colourHex).toBe('#79101A');
+  });
+
+  it('parses standalone Bambu/Orca G-code comment statistics', () => {
+    const gcode = `
+; printer_model = Bambu Lab X2D
+; total estimated time: 2h 35m
+; total filament weight [g] : 64.5
+; filament used [g] = 44.5, 20.0
+; filament_type = PLA;PETG
+; filament_colour = #000000;#FFFFFF
+G28
+`;
+    const res = parseBambuGcodeText(gcode);
+    expect(res.hasSlicingStats).toBe(true);
+    expect(res.plates[0]!.printTimeMinutes).toBe(155);
+    expect(res.plates[0]!.filaments).toHaveLength(2);
+    expect(res.plates[0]!.filaments[0]!.totalGrams).toBe(44.5);
+    expect(res.plates[0]!.filaments[1]!.materialCode).toBe('PETG_BASIC');
+  });
+
+  const realBaublePath = '/home/antigravity/upload/499edc12-8c10-4d0e-beb0-20f6b10e4206/Knitted_Bauble_Daniel.3mf';
+  it.skipIf(!existsSync(realBaublePath))('parses uploaded real Knitted_Bauble_Daniel.3mf safely without decompressing mesh XML', () => {
+    const bytes = new Uint8Array(readFileSync(realBaublePath));
+    const start = performance.now();
+    const res = parseSlicerFile('Knitted_Bauble_Daniel.3mf', bytes);
+    const elapsedMs = performance.now() - start;
+
+    expect(res.fileFormat).toBe('bambu_unsliced_3mf');
+    expect(res.hasSlicingStats).toBe(false);
+    expect(res.metadata.printerModel).toBe('Bambu Lab X2D');
+    expect(res.metadata.faceCount).toBe(334510);
+    expect(res.metadata.configuredFilaments).toHaveLength(3);
+    expect(res.metadata.configuredFilaments[0]?.colourHex).toBe('#79101A');
+    expect(res.thumbnailBytes && res.thumbnailBytes.byteLength > 1000).toBe(true);
+    expect(elapsedMs).toBeLessThan(1500);
+  });
+});

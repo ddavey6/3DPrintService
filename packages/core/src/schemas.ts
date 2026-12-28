@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { slicerImportRecordSchema } from './files.ts';
 import { ORDER_STATUSES } from './order-state.ts';
 
 export const RECOGNIZED_MODEL_HOSTS: Record<string, string> = {
@@ -253,16 +254,17 @@ export const publicQuoteRequestSchema = z
     policyAccepted: z.literal(true, {
       errorMap: () => ({ message: 'Please accept our terms, deposit, and local pickup policies.' }),
     }),
+    hasPendingFiles: z.boolean().optional().default(false),
     turnstileToken: z.string().optional().default(''),
   })
   .superRefine((data, ctx) => {
     const hasUrl = Boolean(data.externalModelUrl?.trim());
     const hasDesc = Boolean(data.modelDescription?.trim());
-    if (!hasUrl && !hasDesc) {
+    if (!hasUrl && !hasDesc && !data.hasPendingFiles) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['externalModelUrl'],
-        message: 'Provide a model link (MakerWorld, Printables, Thingiverse, etc.) or describe the part you need.',
+        message: 'Upload a 3D model file, provide a model link (MakerWorld, Printables, Thingiverse, etc.), or describe the part you need.',
       });
     }
     if (hasUrl) {
@@ -290,4 +292,28 @@ export const adminQuoteUpdateSchema = z.object({
 export const adminPricingUpdateSchema = z.object({
   rules: pricingRulesSchema,
   notes: z.string().max(300).optional().default('Updated via Admin Dashboard'),
+});
+
+export const adminQuoteRecalculateSchema = z.object({
+  input: quoteCalculationInputSchema,
+  assignedPrinterId: z.number().int().positive().nullable().optional(),
+  saveAsPrepared: z.boolean().optional().default(false),
+  filamentProductIds: z.array(z.number().int().positive().nullable()).max(100).optional(),
+  slicerImport: slicerImportRecordSchema.optional(),
+});
+
+export const adminQuoteApproveSchema = z.object({
+  input: quoteCalculationInputSchema.optional(),
+  assignedPrinterId: z.number().int().positive().nullable().optional(),
+  filamentProductIds: z.array(z.number().int().positive().nullable()).max(100).optional(),
+  expiryDays: z.number().int().min(1).max(60).optional().default(14),
+  publicNote: z.string().max(1000).optional().default(''),
+  allowProcurementExceedsTotal: z.boolean().optional().default(false),
+});
+
+export const publicQuoteAcceptSchema = z.object({
+  acceptedTerms: z.literal(true, {
+    errorMap: () => ({ message: 'Please confirm acceptance of the reviewed quote and deposit policy.' }),
+  }),
+  customerNote: z.string().trim().max(1000).optional().default(''),
 });
