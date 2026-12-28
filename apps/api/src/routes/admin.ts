@@ -6,6 +6,7 @@ import {
   adminQuoteUpdateSchema,
   businessSettingsSchema,
   canTransitionOrderStatus,
+  classifyPrinterSyncHealth,
   formatCad,
   requiresDepositBeforeProduction,
   type OrderStatus,
@@ -30,6 +31,7 @@ import {
   getBusinessSettings,
   writeAuditLog,
 } from '../lib/seed.ts';
+import { bambuAdminRoutes } from './bambu.ts';
 import { inventoryRoutes } from './inventory.ts';
 import { checkDepositGateForQuote, orderRoutes } from './orders.ts';
 import { workbenchRoutes } from './workbench.ts';
@@ -233,6 +235,7 @@ adminRoutes.use('*', requireAdmin);
 adminRoutes.route('/', inventoryRoutes);
 adminRoutes.route('/', workbenchRoutes);
 adminRoutes.route('/', orderRoutes);
+adminRoutes.route('/', bambuAdminRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
   const nowIso = new Date().toISOString();
@@ -240,6 +243,8 @@ adminRoutes.get('/dashboard', async (c) => {
     statusCounts,
     activePricing,
     printerCountRow,
+    printerSummaryRes,
+    unreconciledJobsRow,
     recentQuotes,
     spoolStats,
     resCountRow,
@@ -253,6 +258,23 @@ adminRoutes.get('/dashboard', async (c) => {
     ).all<{ status: string; cnt: number }>(),
     getActivePricingVersion(c.env.DB),
     c.env.DB.prepare('SELECT COUNT(*) as cnt FROM printers').first<{ cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT id, code, name, availability_status, last_sync_at, last_sync_status,
+              sync_verified_on_hardware, operating_hours
+       FROM printers ORDER BY id ASC`,
+    ).all<{
+      id: number;
+      code: string;
+      name: string;
+      availability_status: string;
+      last_sync_at: string | null;
+      last_sync_status: string;
+      sync_verified_on_hardware: number;
+      operating_hours: number;
+    }>(),
+    c.env.DB.prepare(
+      `SELECT COUNT(*) as cnt FROM print_jobs WHERE filament_reconciled = 0`,
+    ).first<{ cnt: number }>(),
     c.env.DB.prepare(
       `SELECT q.id, q.quote_number, q.status, q.customer_name, q.model_repository,
               q.is_rush, q.estimated_total_cents, q.created_at, p.version_number as pricing_version_number
@@ -390,8 +412,20 @@ adminRoutes.get('/dashboard', async (c) => {
       activeReservationCount: resCountRow?.cnt ?? 0,
       totalPhysicalGrams: Math.round(spoolStats?.total_physical_g ?? 0),
       totalReservedGrams: Math.round(spoolStats?.total_reserved_g ?? 0),
+      unreconciledPrintJobs: unreconciledJobsRow?.cnt ?? 0,
     },
     countsByStatus,
+    printers: (printerSummaryRes.results ?? []).map((p) => ({
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      availabilityStatus: p.availability_status,
+      lastSyncAt: p.last_sync_at,
+      lastSyncStatus: p.last_sync_status,
+      syncVerifiedOnHardware: p.sync_verified_on_hardware === 1,
+      syncHealth: classifyPrinterSyncHealth(p.last_sync_at, p.last_sync_status),
+      operatingHours: Math.round(Number(p.operating_hours) * 100) / 100,
+    })),
     lowStockSpools: (lowStockRows.results ?? []).map((s) => ({
       id: s.id,
       spoolCode: s.spool_code,
@@ -859,43 +893,6 @@ adminRoutes.put('/settings', async (c) => {
   ]);
 
   return c.json({ settings: parsed.data, updatedAt: now });
-});
-
-adminRoutes.get('/printers', async (c) => {
-  const result = await c.env.DB.prepare(
-    `SELECT * FROM printers ORDER BY id ASC`,
-  ).all<Record<string, unknown>>();
-
-  return c.json({
-    printers: (result.results ?? []).map((p) => ({
-      id: p.id,
-      code: p.code,
-      name: p.name,
-      manufacturer: p.manufacturer,
-      model: p.model,
-      buildVolumeSingle: {
-        x: p.build_volume_single_x,
-        y: p.build_volume_single_y,
-        z: p.build_volume_single_z,
-      },
-      buildVolumeDual:
-        p.build_volume_dual_x !== null && p.build_volume_dual_y !== null && p.build_volume_dual_z !== null
-          ? { x: p.build_volume_dual_x, y: p.build_volume_dual_y, z: p.build_volume_dual_z }
-          : null,
-      isEnclosed: p.is_enclosed === 1,
-      maxNozzleTempC: p.max_nozzle_temp_c,
-      maxChamberTempC: p.max_chamber_temp_c,
-      amsModel: p.ams_model,
-      supportedMaterials: JSON.parse(String(p.supported_materials_json)) as string[],
-      wattsEstimate: p.watts_estimate,
-      purchaseCostCents: p.purchase_cost_cents,
-      usefulHours: p.useful_hours,
-      residualValueCents: p.residual_value_cents,
-      operatingHours: p.operating_hours,
-      availabilityStatus: p.availability_status,
-      notes: p.notes,
-    })),
-  });
 });
 
 adminRoutes.get('/audit-logs', async (c) => {

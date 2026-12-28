@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import type { HonoEnv } from './types.ts';
 import { publicRoutes } from './routes/public.ts';
 import { adminRoutes } from './routes/admin.ts';
+import { bambuSyncRoutes } from './routes/bambu.ts';
 
 export function createApp(): Hono<HonoEnv> {
   const app = new Hono<HonoEnv>();
@@ -25,6 +26,7 @@ export function createApp(): Hono<HonoEnv> {
 
   app.route('/api/public', publicRoutes);
   app.route('/api/admin', adminRoutes);
+  app.route('/api/sync/bambu', bambuSyncRoutes);
 
   app.all('/api/*', (c) => c.json({ error: 'API endpoint not found.' }, 404));
 
