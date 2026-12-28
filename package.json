@@ -1,0 +1,26 @@
+{
+  "name": "comox-valley-3d-printing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @cv3dp/api dev",
+    "dev:web": "pnpm --filter @cv3dp/web dev",
+    "build": "pnpm --filter @cv3dp/web build",
+    "typecheck": "pnpm -r typecheck",
+    "test:unit": "pnpm --filter @cv3dp/core test",
+    "test:api": "pnpm --filter @cv3dp/api test",
+    "test": "pnpm test:unit && pnpm test:api",
+    "test:e2e": "node --experimental-strip-types tests/e2e/stage1.spec.ts",
+    "db:migrate:local": "pnpm --filter @cv3dp/api db:migrate:local"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "playwright-core": "^1.59.1",
+    "typescript": "^5.8.3"
+  }
+}

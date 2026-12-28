@@ -1,0 +1,24 @@
+# Development Roadmap — Comox Valley 3D Printing
+
+- **Stage 0 — Research & Architecture** ✅ Complete
+  - Verified Cloudflare Workers/D1/Turnstile free tiers, R2 card requirement, Vercel commercial restriction, Bambu Lab X2D / AMS 2 Pro / A1 Mini specs & MQTT caveats, sliced `.gcode.3mf` XML structure, Tesseract.js dark-mode behavior, Vancouver Island competitor pricing, Courtenay Business Licence Bylaw No. 3212, BC PST ($10k small seller) vs GST ($30k), and August 2026 BPCPA contract rules.
+- **Stage 1 — Foundation** ✅ Complete
+  - Monorepo scaffold, CI workflow, full documentation set.
+  - `@cv3dp/core`: 12 default materials, centralized integer-cent pricing engine, double-count & multi-plate guards, special-order surcharge modes, BC non-compounded GST/PST, deposit capping, SSRF-safe external URL validator, 22-state order machine.
+  - `@cv3dp/api`: D1 schema (`0001_initial.sql`), PBKDF2-SHA256 admin auth, HttpOnly sessions, CSRF origin check, D1 rate limiting, Turnstile verification, strict public/private config separation, immutable pricing versioning, audit logging.
+  - `@cv3dp/web`: Mobile-first Vanilla CSS light/dark storefront (`/`, `/estimate`, `/quote`, `/materials`, `/track`, `/policies`) and iPhone-first Admin Dashboard (`/admin`, `/admin/quotes`, `/admin/pricing`, `/admin/printers`, `/admin/settings`).
+  - Automated unit, API integration, and Playwright E2E tests (desktop + 390px iPhone).
+- **Stage 2 — Filament Catalogue & Physical Spool Inventory** ⏳ Planned
+  - Seed official Bambu Lab catalogue from `SpoolmanDB`, CSV/Excel import preview & validation, physical spools, quick iPhone adjustments (`%` / grams / tare scale), personal print deduction, atomic spool reservations (`15%` configurable reserve), and live customer-facing colour availability.
+- **Stage 3 — Google Drive Uploads, 3D Preview & Quote Workbench** ⏳ Planned
+  - Private 5 TB Google Drive file uploads (`.stl`, `.3mf`, `.obj`, `.step`), lazy-loaded Three.js 3D preview (`.stl`/`.3mf`/`.obj`), browser-side sliced `.gcode.3mf` parser (`fflate`), browser-side `Tesseract.js` screenshot OCR with dark-mode inversion, manual fallback, special-order pricing workflow, and 1-tap quote approval.
+- **Stage 4 — Order Management, e-Transfer Payments & Notifications** ⏳ Planned
+  - Full 22-state order workflow, Interac e-Transfer payment & refund ledger, customer quote-acceptance screen with BC distance-sales disclosures, pickup address release at `ready_for_pickup`, Brevo free email + `ntfy` free push notifications.
+- **Stage 5 — Bambu Lab Read-Only Integration (PoC → Bridge)** ⏳ Planned
+  - Hardware/firmware PoC against owner's X2D + AMS 2 Pro & A1 Mini, outbound-only local bridge, reliability-ranked updates (never overwrite newer scale weights with AMS `%`), stale-sync indicators.
+- **Stage 6 — Operating Costs, Profitability & Bookkeeping Reports** ⏳ Planned
+  - Electricity, depreciation, maintenance, actual failed-print waste, hands-on labour tracking, GST/PST threshold warnings ($8k PST / $25k GST), CSV/Excel tax exports.
+- **Stage 7 — Security Audit, Backup Drills & Production Launch** ⏳ Planned
+  - Full security audit, D1 restore drill, real Cloudflare staging/prod provisioning (only with owner approval), custom domain guide (optional).
+- **Stage 8 — Optional Future Upgrades** ⏳ Planned
+  - Automatic online slicing, Stripe/Square online checkout, advanced printer scheduling, additional printers.
