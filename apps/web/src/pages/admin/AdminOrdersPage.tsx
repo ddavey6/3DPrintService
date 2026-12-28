@@ -729,7 +729,7 @@ export function AdminOrdersPage() {
                       type="number"
                       step="0.1"
                       min="0"
-                      placeholder="Defaults to reserved est."
+                      placeholder="Reserved est."
                       value={actualConsumedGrams}
                       onChange={(e) => setActualConsumedGrams(e.target.value)}
                     />

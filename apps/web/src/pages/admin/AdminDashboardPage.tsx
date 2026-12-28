@@ -129,6 +129,37 @@ export function AdminDashboardPage() {
 
       <div className="panel stack">
         <div className="row-between">
+          <h2>Printers &amp; Sync Status</h2>
+          <Link to="/admin/printers" className="small">
+            Open Printers &amp; Sync
+          </Link>
+        </div>
+        <div className="printer-status-strip">
+          {data.printers.map((p) => (
+            <Link key={p.id} to="/admin/printers" className="printer-strip-card">
+              <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                <strong className="small">{p.name}</strong>
+                <span className={`sync-pill ${p.syncHealth.health}`}>
+                  {p.syncHealth.label}
+                </span>
+              </div>
+              <div className="xsmall soft mono">
+                {p.availabilityStatus} · {p.operatingHours} h ·{' '}
+                {p.syncVerifiedOnHardware ? 'hardware verified' : 'PoC pending'}
+              </div>
+            </Link>
+          ))}
+        </div>
+        {data.counts.unreconciledPrintJobs > 0 && (
+          <div className="xsmall" style={{ color: 'var(--color-warn-ink)' }}>
+            <strong>{data.counts.unreconciledPrintJobs}</strong> finished print job
+            {data.counts.unreconciledPrintJobs === 1 ? '' : 's'} waiting for filament reconciliation.
+          </div>
+        )}
+      </div>
+
+      <div className="panel stack">
+        <div className="row-between">
           <h2>Recent Quote Requests</h2>
           <Link to="/admin/quotes" className="small">
             View all ({data.counts.totalQuotes})
@@ -171,7 +202,7 @@ export function AdminDashboardPage() {
       </div>
 
       <div className="callout callout-info small">
-        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails sent today. Orders, Interac e-Transfer payment ledger, privacy-gated pickup release, and notifications are active. Next up: Stage 5 Bambu Lab printer sync proof of concept.
+        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails sent today. Read-only Bambu Lab MQTT sync bridge, simulator, and print job reconciliation (Stage 5) are active. Next up: Stage 6 expenses &amp; profitability reports.
       </div>
     </div>
   );

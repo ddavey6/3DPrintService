@@ -9,6 +9,7 @@ import type {
   PaymentState,
   PaymentSummary,
   PricingRules,
+  PrinterSyncHealth,
   PublicBusinessSettings,
   QuoteCalculationInput,
   QuoteCalculationResult,
@@ -551,8 +552,20 @@ export interface AdminDashboardResponse {
     activeReservationCount: number;
     totalPhysicalGrams: number;
     totalReservedGrams: number;
+    unreconciledPrintJobs: number;
   };
   countsByStatus: Record<string, number>;
+  printers: Array<{
+    id: number;
+    code: string;
+    name: string;
+    availabilityStatus: string;
+    lastSyncAt: string | null;
+    lastSyncStatus: string;
+    syncVerifiedOnHardware: boolean;
+    syncHealth: PrinterSyncHealthInfo;
+    operatingHours: number;
+  }>;
   lowStockSpools: Array<{
     id: number;
     spoolCode: string;
@@ -671,6 +684,157 @@ export interface AdminPricingResponse {
   }>;
 }
 
+export interface PrinterSyncHealthInfo {
+  health: PrinterSyncHealth;
+  ageMinutes: number | null;
+  label: string;
+}
+
+export interface LoadedSpoolInfo {
+  id: number;
+  spoolCode: string;
+  location: SpoolLocation;
+  amsSlot: number | null;
+  remainingG: number;
+  reservedG: number;
+  availableG: number;
+  measurementSource: string;
+  measurementReliability: number;
+  rfidUid: string | null;
+  colourName: string;
+  materialCode: string;
+  swatchHex: string;
+}
+
+export interface EnrichedTrayView {
+  amsUnitIndex: number | null;
+  trayId: number;
+  slotIndex: number | null;
+  location: SpoolLocation;
+  isEmpty: boolean;
+  rfidUid: string | null;
+  trayType: string;
+  subBrands: string;
+  materialCode: string;
+  colourHex: string;
+  nominalWeightG: number | null;
+  remainPercent: number | null;
+  estimatedGrams: number | null;
+  remainReliabilityNote: string;
+  linkedSpoolId: number | null;
+  linkedSpoolCode: string | null;
+  linkedRemainingG: number | null;
+  linkedReservedG: number | null;
+  linkedMeasurementSource: string | null;
+  linkedMeasurementReliability: number | null;
+  measurementDecision:
+    | 'empty'
+    | 'updated'
+    | 'created'
+    | 'preserved_higher_reliability'
+    | 'linked_no_weight'
+    | 'unmatched';
+}
+
+export interface BambuLiveState {
+  printerCode: string;
+  reportedAt: string;
+  isSimulated: boolean;
+  firmwareVersion: string;
+  gcodeState: string;
+  availabilityStatus: string;
+  remainEstimateEnabled: boolean;
+  isAmsLite: boolean;
+  progressPercent: number | null;
+  remainingMinutes: number | null;
+  nozzleTempC: number | null;
+  bedTempC: number | null;
+  chamberTempC: number | null;
+  amsHumidityLevel: number | null;
+  amsTempC: number | null;
+  amsDryTimeMinutes: number | null;
+  amsMapping: number[];
+  trays: EnrichedTrayView[];
+  activeJob: {
+    externalJobKey: string;
+    taskId: string;
+    subtaskName: string;
+    gcodeState: string;
+    progressPercent: number | null;
+    remainingMinutes: number | null;
+    elapsedMinutes: number | null;
+    estimatedGrams: number | null;
+    amsMapping: number[];
+  } | null;
+}
+
+export interface BridgeTokenItem {
+  id: number;
+  label: string;
+  tokenPrefix: string;
+  isActive: boolean;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface PrintJobItem {
+  id: number;
+  printerId: number;
+  printerName: string;
+  printerCode: string;
+  quoteId: number | null;
+  quoteNumber: string | null;
+  spoolId: number | null;
+  spoolCode: string | null;
+  externalJobKey: string;
+  subtaskName: string;
+  jobType: 'unclassified' | 'business' | 'personal' | 'failed';
+  gcodeState: string;
+  progressPercent: number | null;
+  estimatedGrams: number | null;
+  actualGrams: number | null;
+  wastedGrams: number | null;
+  durationMinutes: number | null;
+  isSimulated: boolean;
+  filamentReconciled: boolean;
+  hoursRecorded: boolean;
+  deductionSkippedReason: string;
+  notes: string;
+  startedAt: string;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export type SimulateScenario =
+  | 'ams_loaded'
+  | 'spool_removed'
+  | 'print_running'
+  | 'print_completed'
+  | 'print_failed'
+  | 'stale_reading'
+  | 'sync_error';
+
+export interface SimulateSyncResponse {
+  ok: true;
+  scenario: SimulateScenario;
+  status?: string;
+  message?: string;
+  printerCode?: string;
+  isSimulated?: boolean;
+  ignoredStale?: boolean;
+  deduplicated?: boolean;
+  reason?: string;
+  spoolsMatched?: number;
+  spoolsCreated?: number;
+  spoolsUpdated?: number;
+  spoolsRemoved?: number;
+  spoolsPreservedHigherReliability?: number;
+  unmatchedSlots?: Array<{ location: SpoolLocation; slotIndex: number | null; materialCode: string; colourHex: string }>;
+  jobEvent?: string | null;
+  warnings?: string[];
+}
+
 export interface AdminPrinterInfo extends PublicPrinterInfo {
   id: number;
   manufacturer: string;
@@ -680,6 +844,17 @@ export interface AdminPrinterInfo extends PublicPrinterInfo {
   residualValueCents: number;
   operatingHours: number;
   availabilityStatus: string;
+  firmwareVersion: string;
+  lastSyncAt: string | null;
+  lastSyncStatus: string;
+  lastSyncError: string;
+  syncVerifiedOnHardware: boolean;
+  syncHealth: PrinterSyncHealthInfo;
+  failedPrintCount: number;
+  totalWastedGrams: number;
+  liveState: BambuLiveState | null;
+  loadedSpools: LoadedSpoolInfo[];
+  unreconciledJobCount: number;
 }
 
 async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1148,4 +1323,80 @@ export const api = {
       '/api/admin/notifications/test',
       { method: 'POST', body: JSON.stringify(body) },
     ),
+
+  // Stage 5: Bambu Lab Read-Only Sync, Bridge Tokens, Simulator & Print Job Reconciliation
+  updatePrinter: (
+    id: number,
+    body: {
+      availabilityStatus?: string;
+      notes?: string;
+      amsModel?: string | null;
+      wattsEstimate?: number;
+      operatingHours?: number;
+    },
+  ) =>
+    apiRequest<{ ok: boolean; id: number; updatedAt: string }>(`/api/admin/printers/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  listBridgeTokens: () => apiRequest<{ tokens: BridgeTokenItem[] }>('/api/admin/sync/tokens'),
+  createBridgeToken: (label: string) =>
+    apiRequest<{ token: BridgeTokenItem; plaintextToken: string }>('/api/admin/sync/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ label }),
+    }),
+  revokeBridgeToken: (id: number) =>
+    apiRequest<{ ok: boolean; id: number }>(`/api/admin/sync/tokens/${id}`, { method: 'DELETE' }),
+  simulateBambuSync: (printerCode: string, scenario: SimulateScenario) =>
+    apiRequest<SimulateSyncResponse>('/api/admin/sync/simulate', {
+      method: 'POST',
+      body: JSON.stringify({ printerCode, scenario }),
+    }),
+  linkPrinterSlot: (
+    printerId: number,
+    body: { spoolId: number; location?: SpoolLocation; amsSlot?: number | null },
+  ) =>
+    apiRequest<{ ok: boolean; spoolCode: string; location: SpoolLocation; amsSlot: number | null }>(
+      `/api/admin/printers/${printerId}/link-slot`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  listPrintJobs: (filter: 'all' | 'unreconciled' | 'business' | 'personal' | 'failed' = 'all') =>
+    apiRequest<{ jobs: PrintJobItem[] }>(`/api/admin/print-jobs?filter=${encodeURIComponent(filter)}`),
+  createManualPrintJob: (body: {
+    printerId: number;
+    subtaskName: string;
+    classification: 'business' | 'personal' | 'failed';
+    quoteId?: number | null;
+    spoolId?: number | null;
+    grams?: number;
+    durationMinutes: number;
+    notes?: string;
+  }) =>
+    apiRequest<{ ok: boolean; externalJobKey: string; deductionSkippedReason: string }>(
+      '/api/admin/print-jobs',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  reconcilePrintJob: (
+    id: number,
+    body: {
+      classification: 'business' | 'personal' | 'failed';
+      quoteId?: number | null;
+      spoolId?: number | null;
+      grams?: number;
+      actualDurationMinutes?: number;
+      skipFilamentDeduction?: boolean;
+      notes?: string;
+    },
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      id: number;
+      jobType: string;
+      filamentReconciled: boolean;
+      deductionSkippedReason: string;
+      grams: number;
+    }>(`/api/admin/print-jobs/${id}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 };
