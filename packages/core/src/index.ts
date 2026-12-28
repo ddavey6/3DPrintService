@@ -1,3 +1,4 @@
+export * from './bambu-sync.ts';
 export * from './defaults.ts';
 export * from './files.ts';
 export * from './inventory.ts';

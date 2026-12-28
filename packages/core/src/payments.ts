@@ -157,6 +157,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   'print_failed',
   'order_completed',
   'low_inventory',
+  'sync_problem',
   'test_notification',
 ] as const;
 
