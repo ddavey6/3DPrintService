@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { formatCad, formatDuration } from '@cv3dp/core';
+import { PAYMENT_STATE_LABELS, formatCad, formatDuration } from '@cv3dp/core';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, type TrackedQuoteResponse } from '../api/client.ts';
-import { IconCheck } from '../components/Icons.tsx';
+import { IconCheck, IconClock, IconMapPin } from '../components/Icons.tsx';
 
 const STAGE_STEPS = [
   { key: 'submitted', label: 'Received' },
@@ -50,6 +50,13 @@ export function TrackOrderPage() {
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedAddress, setCopiedAddress] = useState(false);
+
+  const [pickupWindow, setPickupWindow] = useState('');
+  const [pickupNote, setPickupNote] = useState('');
+  const [pickupSaving, setPickupSaving] = useState(false);
+  const [pickupMsg, setPickupMsg] = useState<string | null>(null);
+  const [pickupErr, setPickupErr] = useState<string | null>(null);
 
   const loadTracked = useCallback((tk: string) => {
     setLoading(true);
@@ -58,6 +65,9 @@ export function TrackOrderPage() {
       .getTrackedQuote(tk)
       .then((res) => {
         setData(res);
+        if (res.pickupDetails?.scheduledAt) {
+          setPickupWindow(res.pickupDetails.scheduledAt);
+        }
       })
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Unable to find that tracking link.');
@@ -102,6 +112,27 @@ export function TrackOrderPage() {
       setAcceptError(err instanceof Error ? err.message : 'Unable to accept quote.');
     } finally {
       setAccepting(false);
+    }
+  };
+
+  const handlePickupRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!token || !pickupWindow.trim()) return;
+    setPickupSaving(true);
+    setPickupErr(null);
+    setPickupMsg(null);
+    try {
+      await api.requestPickupWindow(token, {
+        preferredWindow: pickupWindow.trim(),
+        note: pickupNote.trim() || undefined,
+      });
+      setPickupMsg('Preferred pickup window sent! We will confirm if any adjustment is needed.');
+      setPickupNote('');
+      await loadTracked(token);
+    } catch (err) {
+      setPickupErr(err instanceof Error ? err.message : 'Could not save pickup window.');
+    } finally {
+      setPickupSaving(false);
     }
   };
 
@@ -179,6 +210,114 @@ export function TrackOrderPage() {
             </div>
           )}
 
+          {/* Filament Supplier ETA Banner */}
+          {data.filamentSupplierEta && (
+            <div className="callout callout-info small row" style={{ gap: '8px', alignItems: 'center' }}>
+              <IconClock size={16} />
+              <span>
+                <strong>Special-order filament ETA:</strong> {data.filamentSupplierEta}
+              </span>
+            </div>
+          )}
+
+          {/* Privacy-Gated Pickup Instructions (rendered ONLY when server releases pickupDetails) */}
+          {data.pickupDetails && (
+            <div id="pickup-instructions-card" className="panel-subtle stack-sm" style={{ border: '1.5px solid var(--color-accent)', background: 'var(--color-accent-soft)' }}>
+              <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                <div className="row" style={{ gap: '8px', alignItems: 'center' }}>
+                  <IconMapPin size={18} />
+                  <h3>Ready for Local Pickup — Courtenay, BC</h3>
+                </div>
+                <span className="badge badge-ok">Address Released</span>
+              </div>
+
+              <div className="summary-lines" style={{ margin: '4px 0' }}>
+                <div className="summary-line" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                  <span>Pickup Address</span>
+                  <span className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                    <strong id="pickup-address-value" className="mono">{data.pickupDetails.address}</strong>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ minHeight: '28px', padding: '0 8px' }}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(data.pickupDetails!.address);
+                        setCopiedAddress(true);
+                        setTimeout(() => setCopiedAddress(false), 2000);
+                      }}
+                    >
+                      {copiedAddress ? 'Copied' : 'Copy'}
+                    </button>
+                  </span>
+                </div>
+                {data.pickupDetails.deadlineAt && (
+                  <div className="summary-line small">
+                    <span>Pickup Deadline</span>
+                    <strong className="mono">
+                      {new Date(data.pickupDetails.deadlineAt).toLocaleDateString('en-CA')}
+                    </strong>
+                  </div>
+                )}
+                {data.pickupDetails.scheduledAt && (
+                  <div className="summary-line small">
+                    <span>Scheduled Window</span>
+                    <strong>{data.pickupDetails.scheduledAt}</strong>
+                  </div>
+                )}
+                <div className="summary-line small">
+                  <span>Remaining Balance Due</span>
+                  <strong className="mono">{formatCad(data.pickupDetails.balanceDueCents)}</strong>
+                </div>
+                {data.pickupDetails.interacEmail && data.pickupDetails.balanceDueCents > 0 && (
+                  <div className="summary-line small">
+                    <span>Pay Balance via e-Transfer</span>
+                    <span className="mono">{data.pickupDetails.interacEmail} ({data.pickupDetails.reference})</span>
+                  </div>
+                )}
+              </div>
+
+              {data.pickupDetails.pickupNotes && (
+                <p className="small" style={{ whiteSpace: 'pre-line' }}>
+                  <strong>Pickup notes:</strong> {data.pickupDetails.pickupNotes}
+                </p>
+              )}
+
+              <form className="stack-sm" style={{ marginTop: '6px' }} onSubmit={handlePickupRequest}>
+                <div className="field">
+                  <label htmlFor="pickup-window-input">Request / Update Preferred Pickup Window</label>
+                  <input
+                    id="pickup-window-input"
+                    className="input"
+                    placeholder="e.g. Saturday 2:00 PM – 4:00 PM"
+                    value={pickupWindow}
+                    onChange={(e) => setPickupWindow(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="pickup-note-input">Optional Note for Pickup</label>
+                  <input
+                    id="pickup-note-input"
+                    className="input"
+                    placeholder="e.g. Paying cash / arriving by bike / call on arrival"
+                    value={pickupNote}
+                    onChange={(e) => setPickupNote(e.target.value)}
+                  />
+                </div>
+                {pickupMsg && <div id="pickup-request-msg" className="callout callout-ok small">{pickupMsg}</div>}
+                {pickupErr && <div className="callout callout-danger small">{pickupErr}</div>}
+                <button
+                  id="pickup-request-btn"
+                  type="submit"
+                  className="btn btn-primary btn-sm"
+                  disabled={pickupSaving || !pickupWindow.trim()}
+                >
+                  {pickupSaving ? 'Sending...' : 'Request Pickup Window'}
+                </button>
+              </form>
+            </div>
+          )}
+
           {/* Interac e-Transfer Deposit Instructions */}
           {data.status === 'awaiting_deposit' && data.depositInstructions && (
             <div id="deposit-instructions-card" className="deposit-card stack-sm">
@@ -192,9 +331,9 @@ export function TrackOrderPage() {
                   <span>Deposit Amount Due</span>
                   <strong className="mono">{formatCad(data.depositInstructions.depositCents)}</strong>
                 </div>
-                <div className="summary-line">
+                <div className="summary-line" style={{ flexWrap: 'wrap', gap: '6px' }}>
                   <span>Send e-Transfer To</span>
-                  <span className="row" style={{ gap: '6px' }}>
+                  <span className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
                     <strong className="mono">{data.depositInstructions.interacEmail}</strong>
                     <button
                       type="button"
@@ -218,6 +357,51 @@ export function TrackOrderPage() {
               <p className="xsmall muted">
                 Production begins once we manually confirm receipt of your deposit. Your exact Courtenay pickup address is shared only after your print passes quality inspection.
               </p>
+            </div>
+          )}
+
+          {/* Customer Payment Summary */}
+          {data.acceptedAt && data.paymentSummary && (
+            <div id="customer-payment-summary" className="panel-subtle stack-sm">
+              <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+                <strong className="small">Payment Status</strong>
+                <span className={`badge ${data.paymentSummary.paymentState === 'paid_in_full' ? 'badge-ok' : data.paymentSummary.depositSatisfied ? 'badge-accent' : 'badge-warn'}`}>
+                  {PAYMENT_STATE_LABELS[data.paymentSummary.paymentState]}
+                </span>
+              </div>
+              <div className="summary-lines" style={{ margin: '4px 0' }}>
+                <div className="summary-line small">
+                  <span>Order Total</span>
+                  <span className="mono">{formatCad(data.paymentSummary.orderTotalCents)}</span>
+                </div>
+                <div className="summary-line small">
+                  <span>Verified Paid (net)</span>
+                  <strong className="mono">{formatCad(Math.max(0, data.paymentSummary.netPaidCents))}</strong>
+                </div>
+                <div className="summary-line small">
+                  <span>Remaining Balance</span>
+                  <strong className="mono">{formatCad(data.paymentSummary.balanceDueCents)}</strong>
+                </div>
+              </div>
+              {data.paymentHistory && data.paymentHistory.length > 0 && (
+                <div className="stack-sm" style={{ gap: '4px', paddingTop: '6px', borderTop: '1px solid var(--color-border)' }}>
+                  <div className="xsmall soft" style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                    Recorded Payments
+                  </div>
+                  {data.paymentHistory.map((p) => (
+                    <div key={p.id} className="row-between xsmall muted" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                      <span>
+                        {p.entryLabel} · {p.methodLabel}
+                        {p.referenceCode ? ` (Ref ${p.referenceCode})` : ''}
+                      </span>
+                      <span className="mono">
+                        {p.entryType === 'refund' ? '-' : ''}
+                        {formatCad(p.amountCents)} · {new Date(p.receivedAt).toLocaleDateString('en-CA')}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -323,6 +507,22 @@ export function TrackOrderPage() {
 
               {canAccept && !quoteExpired && (
                 <form className="stack-sm" style={{ marginTop: '8px' }} onSubmit={handleAccept}>
+                  {data.bcDisclosure && (
+                    <div id="bc-disclosure-box" className="callout callout-info xsmall stack-sm" style={{ gap: '4px' }}>
+                      <strong>BC Distance Sales Disclosure (Summary)</strong>
+                      <span>
+                        Supplier: {data.bcDisclosure.businessName} ({data.bcDisclosure.contactEmail}) · Local pickup in {data.bcDisclosure.publicPickupArea} (no shipping).
+                      </span>
+                      <span>
+                        Total: <strong>{formatCad(data.bcDisclosure.totalCents)} CAD</strong> · Deposit: <strong>{formatCad(data.bcDisclosure.depositCents)}</strong> · Balance at pickup: <strong>{formatCad(data.bcDisclosure.balanceCents)}</strong>.
+                      </span>
+                      <span>
+                        Estimated supply-by date: <strong>{new Date(data.bcDisclosure.bcSupplyDate).toLocaleDateString('en-CA')}</strong> · Pickup deadline: {data.bcDisclosure.pickupDeadlineDays} days after ready notice.
+                      </span>
+                      <span>{data.bcDisclosure.cancellationSummary}</span>
+                    </div>
+                  )}
+
                   <div className="field">
                     <label htmlFor="accept-note">Optional Note Before Accepting</label>
                     <input
@@ -431,6 +631,23 @@ export function TrackOrderPage() {
                     {formatBytes(f.sizeBytes)}
                     {f.dimensions ? ` · ${f.dimensions.xMm}×${f.dimensions.yMm}×${f.dimensions.zMm} mm` : ''}
                   </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {data.customerTimeline && data.customerTimeline.length > 0 && (
+            <div className="stack-sm" id="customer-timeline">
+              <div className="xsmall muted" style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                Order Updates
+              </div>
+              {data.customerTimeline.map((item, idx) => (
+                <div key={`${item.stage}-${idx}`} className="row-between xsmall muted" style={{ gap: '8px' }}>
+                  <span className="row" style={{ gap: '6px' }}>
+                    <IconCheck size={13} />
+                    <strong>{item.label}</strong>
+                  </span>
+                  <span className="mono">{new Date(item.createdAt).toLocaleDateString('en-CA')}</span>
                 </div>
               ))}
             </div>

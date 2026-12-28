@@ -31,7 +31,10 @@ export function AdminDashboardPage() {
           <h1>Dashboard</h1>
           <p className="small muted">Quick studio status across quotes, filament stock, and reservations.</p>
         </div>
-        <div className="row" style={{ gap: '8px' }}>
+        <div className="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <Link to="/admin/orders" className="btn btn-secondary btn-sm">
+            Orders
+          </Link>
           <Link to="/admin/inventory" className="btn btn-secondary btn-sm">
             Inventory
           </Link>
@@ -48,15 +51,30 @@ export function AdminDashboardPage() {
             <span className="kpi-icon kpi-icon-teal"><IconQuotes size={17} /></span>
           </div>
           <div className="stat-value">{data.counts.newRequests}</div>
+          <div className="xsmall soft">
+            {data.counts.awaitingDeposit} awaiting deposit
+          </div>
         </div>
         <div className="panel kpi-card card-hover">
           <div className="kpi-head">
-            <span className="xsmall muted" style={{ fontWeight: 600 }}>Active Spools</span>
-            <span className="kpi-icon kpi-icon-sky"><IconSpool size={17} /></span>
+            <span className="xsmall muted" style={{ fontWeight: 600 }}>Active Orders</span>
+            <span className="kpi-icon kpi-icon-sky"><IconLayers size={17} /></span>
           </div>
-          <div className="stat-value">{data.counts.activeSpoolCount}</div>
+          <div className="stat-value">{data.counts.inProduction + data.counts.awaitingFilament}</div>
+          <div className="xsmall soft">
+            {data.counts.readyForPickup} ready · {data.counts.overduePickup} overdue
+          </div>
+        </div>
+        <div className="panel kpi-card card-hover">
+          <div className="kpi-head">
+            <span className="xsmall muted" style={{ fontWeight: 600 }}>Net Collected</span>
+            <span className="kpi-icon kpi-icon-emerald"><IconSpool size={17} /></span>
+          </div>
+          <div className="stat-value" style={{ fontSize: 'clamp(1.25rem, 2.2vw, 1.65rem)' }}>
+            {formatCad(data.counts.netCollectedCents)}
+          </div>
           <div className="xsmall soft mono">
-            {data.counts.totalPhysicalGrams} g on hand
+            {formatCad(data.counts.outstandingBalanceCents)} balance due
           </div>
         </div>
         <div className="panel kpi-card card-hover">
@@ -67,15 +85,8 @@ export function AdminDashboardPage() {
           <div className="stat-value" style={{ color: data.counts.lowStockCount > 0 ? 'var(--color-copper)' : undefined }}>
             {data.counts.lowStockCount}
           </div>
-        </div>
-        <div className="panel kpi-card card-hover">
-          <div className="kpi-head">
-            <span className="xsmall muted" style={{ fontWeight: 600 }}>Active Reservations</span>
-            <span className="kpi-icon kpi-icon-emerald"><IconLayers size={17} /></span>
-          </div>
-          <div className="stat-value">{data.counts.activeReservationCount}</div>
           <div className="xsmall soft mono">
-            {data.counts.totalReservedGrams} g held
+            {data.counts.activeSpoolCount} spools · {data.counts.totalPhysicalGrams} g
           </div>
         </div>
       </div>
@@ -160,7 +171,7 @@ export function AdminDashboardPage() {
       </div>
 
       <div className="callout callout-info small">
-        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured. Private model uploads, 3D preview, sliced <code>.gcode.3mf</code> import, and screenshot OCR are active. Next up: Stage 4 adds order workflow, Interac e-Transfer payment tracking, pickup release, and notifications.
+        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured · {data.counts.activeReservationCount} reservations ({data.counts.totalReservedGrams} g held) · {data.counts.brevoSentToday}/300 emails sent today. Orders, Interac e-Transfer payment ledger, privacy-gated pickup release, and notifications are active. Next up: Stage 5 Bambu Lab printer sync proof of concept.
       </div>
     </div>
   );

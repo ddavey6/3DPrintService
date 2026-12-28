@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { BusinessSettings } from '@cv3dp/core';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/client.ts';
 import { usePublicConfig } from '../../context/ConfigContext.tsx';
 
@@ -172,6 +173,133 @@ export function AdminSettingsPage() {
           </div>
         ))}
       </div>
+
+      {settings.notifications && (
+        <div className="panel stack" id="notifications-settings-card">
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
+            <h2>Notifications &amp; Email Templates</h2>
+            <Link to="/admin/notifications" className="small">
+              Test &amp; View Logs →
+            </Link>
+          </div>
+          <p className="xsmall muted">
+            Configure free Brevo transactional email and iPhone <code>ntfy</code> push alerts. Supported template placeholders: <code>{'{{BUSINESS_NAME}}'}</code>, <code>{'{{CUSTOMER_NAME}}'}</code>, <code>{'{{QUOTE_NUMBER}}'}</code>, <code>{'{{TOTAL}}'}</code>, <code>{'{{DEPOSIT}}'}</code>, <code>{'{{BALANCE}}'}</code>, <code>{'{{TRACKING_URL}}'}</code>, <code>{'{{PICKUP_ADDRESS}}'}</code>, <code>{'{{PICKUP_DEADLINE}}'}</code>, <code>{'{{FILAMENT_ETA}}'}</code>, <code>{'{{CUSTOM_NOTE}}'}</code>.
+          </p>
+          <div className="grid-2">
+            <label className="checkbox-row">
+              <input
+                id="notif-customer-email-enabled"
+                type="checkbox"
+                checked={settings.notifications.customerEmailEnabled}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: { ...settings.notifications!, customerEmailEnabled: e.target.checked },
+                  })
+                }
+              />
+              <span className="small">Send customer lifecycle emails (Brevo)</span>
+            </label>
+            <label className="checkbox-row">
+              <input
+                id="notif-admin-email-enabled"
+                type="checkbox"
+                checked={settings.notifications.adminEmailEnabled}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: { ...settings.notifications!, adminEmailEnabled: e.target.checked },
+                  })
+                }
+              />
+              <span className="small">Send owner email alerts (Brevo)</span>
+            </label>
+            <label className="checkbox-row">
+              <input
+                id="notif-admin-push-enabled"
+                type="checkbox"
+                checked={settings.notifications.adminPushEnabled}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: { ...settings.notifications!, adminPushEnabled: e.target.checked },
+                  })
+                }
+              />
+              <span className="small">Send iPhone push alerts (ntfy)</span>
+            </label>
+            <div className="field">
+              <label htmlFor="notif-reminder-days">Pickup Reminder Interval (days)</label>
+              <input
+                id="notif-reminder-days"
+                className="input mono"
+                type="number"
+                min="1"
+                max="90"
+                value={settings.notifications.pickupReminderDays}
+                onChange={(e) =>
+                  setSettings({
+                    ...settings,
+                    notifications: {
+                      ...settings.notifications!,
+                      pickupReminderDays: Math.max(1, Math.min(90, Number(e.target.value) || 3)),
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="stack-sm">
+            {settings.notifications.templates.map((tmpl, idx) => (
+              <div
+                key={tmpl.eventType}
+                className="panel-subtle stack-sm"
+                style={{ padding: '12px' }}
+              >
+                <div className="xsmall mono muted" style={{ fontWeight: 700, textTransform: 'uppercase' }}>
+                  {tmpl.eventType.replace(/_/g, ' ')}
+                </div>
+                <div className="field">
+                  <label htmlFor={`tmpl-subj-${tmpl.eventType}`}>Subject</label>
+                  <input
+                    id={`tmpl-subj-${tmpl.eventType}`}
+                    className="input"
+                    value={tmpl.subject}
+                    onChange={(e) => {
+                      const next = settings.notifications!.templates.map((t, i) =>
+                        i === idx ? { ...t, subject: e.target.value } : t,
+                      );
+                      setSettings({
+                        ...settings,
+                        notifications: { ...settings.notifications!, templates: next },
+                      });
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor={`tmpl-body-${tmpl.eventType}`}>Body</label>
+                  <textarea
+                    id={`tmpl-body-${tmpl.eventType}`}
+                    className="textarea"
+                    rows={3}
+                    value={tmpl.body}
+                    onChange={(e) => {
+                      const next = settings.notifications!.templates.map((t, i) =>
+                        i === idx ? { ...t, body: e.target.value } : t,
+                      );
+                      setSettings({
+                        ...settings,
+                        notifications: { ...settings.notifications!, templates: next },
+                      });
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div>
         <button

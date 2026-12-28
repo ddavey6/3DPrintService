@@ -4,6 +4,10 @@ import type {
   CustomerFriendlyStatus,
   ModelDimensions,
   OrderStatus,
+  PaymentEntryType,
+  PaymentMethod,
+  PaymentState,
+  PaymentSummary,
   PricingRules,
   PublicBusinessSettings,
   QuoteCalculationInput,
@@ -269,6 +273,221 @@ export interface PrinterCompatibilityResult {
   reasons: string[];
 }
 
+export interface PickupDetails {
+  address: string;
+  pickupArea: string;
+  pickupNotes: string;
+  scheduledAt: string | null;
+  deadlineAt: string | null;
+  balanceDueCents: number;
+  interacEmail: string | null;
+  reference: string;
+  contactEmail: string;
+  contactPhone: string;
+}
+
+export interface BcDisclosure {
+  businessName: string;
+  contactEmail: string;
+  publicPickupArea: string;
+  totalCents: number;
+  depositCents: number;
+  balanceCents: number;
+  turnaroundMinDays: number;
+  turnaroundMaxDays: number;
+  bcSupplyDate: string;
+  pickupDeadlineDays: number;
+  cancellationSummary: string;
+  acceptedAt?: string;
+}
+
+export interface CustomerTimelineItem {
+  label: string;
+  stage: string;
+  createdAt: string;
+}
+
+export interface PublicPaymentHistoryItem {
+  id: number;
+  entryType: PaymentEntryType;
+  entryLabel: string;
+  methodLabel: string;
+  amountCents: number;
+  referenceCode: string;
+  receivedAt: string;
+}
+
+export interface PaymentEntry {
+  id: number;
+  quoteId: number;
+  quoteNumber?: string;
+  customerName?: string;
+  entryType: PaymentEntryType;
+  entryLabel: string;
+  method: PaymentMethod;
+  methodLabel: string;
+  amountCents: number;
+  currency: string;
+  referenceCode: string;
+  payerName: string;
+  notes: string;
+  receivedAt: string;
+  createdAt: string;
+}
+
+export interface AdminOrderListItem {
+  id: number;
+  quoteNumber: string;
+  status: OrderStatus;
+  statusLabel: string;
+  customerName: string;
+  customerEmail: string;
+  isRush: boolean;
+  quantity: number;
+  assignedPrinterId: number | null;
+  printerName: string | null;
+  paymentSummary: PaymentSummary;
+  paymentStateLabel: string;
+  activeReservationCount: number;
+  reservedGrams: number;
+  filamentSupplierEta: string | null;
+  pickupScheduledAt: string | null;
+  pickupDeadlineAt: string | null;
+  isOverduePickup: boolean;
+  acceptedAt: string | null;
+  depositConfirmedAt: string | null;
+  readyForPickupAt: string | null;
+  completedAt: string | null;
+  updatedAt: string;
+}
+
+export interface AdminOrdersResponse {
+  orders: AdminOrderListItem[];
+  summary: {
+    totalOrders: number;
+    awaitingDepositCount: number;
+    awaitingFilamentCount: number;
+    inProductionCount: number;
+    readyForPickupCount: number;
+    overduePickupCount: number;
+    outstandingBalanceCents: number;
+    totalNetCollectedCents: number;
+  };
+}
+
+export interface AdminOrderDetail {
+  order: {
+    id: number;
+    quoteNumber: string;
+    status: OrderStatus;
+    statusLabel: string;
+    allowedNextStatuses: OrderStatus[];
+    customerName: string;
+    customerEmail: string;
+    customerPhone: string;
+    isRush: boolean;
+    quantity: number;
+    materials: Array<{ materialCode: string; colourName: string; productId?: number }>;
+    pricingVersionNumber: number;
+    assignedPrinterId: number | null;
+    printerName: string | null;
+    approvedQuote: (QuoteCalculationResult & { publicNote?: string }) | null;
+    bcSupplyDate: string | null;
+    acceptedAt: string | null;
+    depositConfirmedAt: string | null;
+    productionStartedAt: string | null;
+    readyForPickupAt: string | null;
+    pickupDeadlineAt: string | null;
+    pickupScheduledAt: string | null;
+    pickupNotes: string;
+    filamentSupplierEta: string | null;
+    completedAt: string | null;
+    cancelledAt: string | null;
+    cancellationReason: string;
+    customerTrackingPath: string | null;
+    privatePickupAddress: string;
+    interacEmail: string;
+  };
+  payments: PaymentEntry[];
+  paymentSummary: PaymentSummary;
+  reservations: Array<{
+    id: number;
+    spoolId: number;
+    spoolCode: string;
+    location: string;
+    materialCode: string;
+    colourName: string;
+    swatchHex: string;
+    estimatedGrams: number;
+    reservePercent: number;
+    reservedGrams: number;
+    status: string;
+    riskLevel: string;
+    createdAt: string;
+    resolvedAt: string | null;
+  }>;
+  notifications: Array<{
+    id: number;
+    channel: string;
+    recipientRole: string;
+    recipientTarget: string;
+    eventType: string;
+    subject: string;
+    status: string;
+    errorMessage: string;
+    createdAt: string;
+  }>;
+  events: Array<{
+    id: number;
+    fromStatus: string | null;
+    toStatus: string;
+    actorType: string;
+    note: string;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminPaymentsResponse {
+  payments: PaymentEntry[];
+  summary: {
+    grossCollectedCents: number;
+    totalRefundedCents: number;
+    netCollectedCents: number;
+  };
+}
+
+export interface AdminNotificationLog {
+  id: number;
+  quoteId: number | null;
+  quoteNumber: string | null;
+  channel: string;
+  recipientRole: string;
+  recipientTarget: string;
+  eventType: string;
+  subject: string;
+  bodyPreview: string;
+  status: string;
+  providerMessageId: string;
+  errorMessage: string;
+  createdAt: string;
+}
+
+export interface AdminNotificationsResponse {
+  providers: {
+    brevoConfigured: boolean;
+    brevoSenderEmail: string;
+    adminNotificationEmailConfigured: boolean;
+    ntfyConfigured: boolean;
+    ntfyServerUrl: string;
+    brevoSentToday: number;
+    brevoDailyLimit: number;
+    brevoSoftCap: number;
+  };
+  logs: AdminNotificationLog[];
+}
+
+export type { PaymentEntryType, PaymentMethod, PaymentState, PaymentSummary };
+
 export interface TrackedQuoteResponse {
   quoteNumber: string;
   status: OrderStatus;
@@ -290,7 +509,16 @@ export interface TrackedQuoteResponse {
   approvedAt: string | null;
   quoteExpiresAt: string | null;
   acceptedAt: string | null;
+  depositConfirmedAt: string | null;
+  readyForPickupAt: string | null;
+  completedAt: string | null;
   depositInstructions: DepositInstructions | null;
+  paymentSummary: PaymentSummary | null;
+  paymentHistory: PublicPaymentHistoryItem[];
+  pickupDetails: PickupDetails | null;
+  filamentSupplierEta: string | null;
+  bcDisclosure: BcDisclosure | null;
+  customerTimeline: CustomerTimelineItem[];
   files: QuoteFileSummary[];
   createdAt: string;
   updatedAt: string;
@@ -309,6 +537,13 @@ export interface AdminDashboardResponse {
     newRequests: number;
     awaitingReview: number;
     awaitingDeposit: number;
+    awaitingFilament: number;
+    inProduction: number;
+    readyForPickup: number;
+    overduePickup: number;
+    outstandingBalanceCents: number;
+    netCollectedCents: number;
+    brevoSentToday: number;
     activePricingVersion: number;
     printerCount: number;
     activeSpoolCount: number;
@@ -791,4 +1026,126 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  // Stage 4: Orders, Interac e-Transfer Payments, Privacy-Gated Pickup & Notifications
+  requestPickupWindow: (trackingToken: string, body: { preferredWindow: string; note?: string }) =>
+    apiRequest<{ ok: boolean; scheduledAt: string }>(
+      `/api/public/quotes/${encodeURIComponent(trackingToken)}/pickup-request`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  listOrders: (params?: { view?: string; status?: string; printerId?: number; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.view) qs.set('view', params.view);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.printerId) qs.set('printerId', String(params.printerId));
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<AdminOrdersResponse>(`/api/admin/orders${suffix}`);
+  },
+  getOrderDetail: (id: number) => apiRequest<AdminOrderDetail>(`/api/admin/orders/${id}`),
+  recordOrderPayment: (
+    orderId: number,
+    body: {
+      entryType: PaymentEntryType;
+      method: PaymentMethod;
+      amountCents: number;
+      referenceCode?: string;
+      payerName?: string;
+      notes?: string;
+      receivedAt?: string;
+      autoConfirmDeposit?: boolean;
+      autoReserveFilament?: boolean;
+      markRefunded?: boolean;
+    },
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      paymentId: number;
+      status: OrderStatus;
+      statusLabel: string;
+      paymentSummary: PaymentSummary;
+      payments: PaymentEntry[];
+      reservationResult: {
+        alreadyReserved: boolean;
+        reservedCount: number;
+        totalReservedGrams: number;
+        warnings: string[];
+        allocations: Array<{ spoolId: number; spoolCode: string; grams: number }>;
+      } | null;
+      notificationStatus: string | null;
+    }>(`/api/admin/orders/${orderId}/payments`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  transitionOrder: (
+    orderId: number,
+    body: {
+      toStatus: OrderStatus;
+      assignedPrinterId?: number | null;
+      filamentSupplierEta?: string;
+      pickupNotes?: string;
+      pickupScheduledAt?: string;
+      cancellationReason?: string;
+      note?: string;
+      consumeReservations?: boolean;
+      actualConsumedGrams?: number;
+      wastedGrams?: number;
+      notifyCustomer?: boolean;
+      allowUnpaidBalance?: boolean;
+    },
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      id: number;
+      status: OrderStatus;
+      statusLabel: string;
+      pickupDeadlineAt: string | null;
+      filamentSummary: Record<string, unknown> | null;
+      notificationStatus: string | null;
+    }>(`/api/admin/orders/${orderId}/transition`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  reserveOrderFilament: (
+    orderId: number,
+    body?: { reservePercent?: number; riskLevel?: 'standard' | 'high_risk' | 'custom'; notes?: string },
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      alreadyReserved: boolean;
+      reservedCount: number;
+      totalReservedGrams: number;
+      warnings: string[];
+      allocations: Array<{ spoolId: number; spoolCode: string; grams: number }>;
+    }>(`/api/admin/orders/${orderId}/reserve-filament`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+  sendOrderNotification: (
+    orderId: number,
+    body: {
+      eventType:
+        | 'quote_ready'
+        | 'deposit_confirmed'
+        | 'filament_ordered'
+        | 'order_delayed'
+        | 'ready_for_pickup'
+        | 'pickup_reminder'
+        | 'uncollected_reminder'
+        | 'order_completed';
+      customNote?: string;
+      force?: boolean;
+    },
+  ) =>
+    apiRequest<{ ok: boolean; status: string; logId: number; error?: string }>(
+      `/api/admin/orders/${orderId}/notify`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  listPayments: () => apiRequest<AdminPaymentsResponse>('/api/admin/payments'),
+  listNotifications: () => apiRequest<AdminNotificationsResponse>('/api/admin/notifications'),
+  sendTestNotification: (body: { channel: 'email' | 'push' | 'both'; toEmail?: string }) =>
+    apiRequest<{ ok: boolean; results: Record<string, { status: string; logId: number; error?: string }> }>(
+      '/api/admin/notifications/test',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
 };

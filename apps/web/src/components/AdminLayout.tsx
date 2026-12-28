@@ -4,9 +4,11 @@ import { api, type AdminUser } from '../api/client.ts';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 import {
   BrandMark,
+  IconBell,
   IconCatalogue,
   IconHome,
   IconMore,
+  IconOrders,
   IconPrinter,
   IconQuotes,
   IconSettings,
@@ -25,18 +27,20 @@ type NavEntry = {
 const ADMIN_DESKTOP_NAV: NavEntry[] = [
   { to: '/admin', label: 'Dashboard', end: true, Icon: IconHome },
   { to: '/admin/quotes', label: 'Quotes', end: false, Icon: IconQuotes },
+  { to: '/admin/orders', label: 'Orders', end: false, Icon: IconOrders },
   { to: '/admin/inventory', label: 'Inventory', end: false, Icon: IconSpool },
   { to: '/admin/catalogue', label: 'Catalogue', end: false, Icon: IconCatalogue },
   { to: '/admin/pricing', label: 'Pricing', end: false, Icon: IconTag },
   { to: '/admin/printers', label: 'Printers', end: false, Icon: IconPrinter },
+  { to: '/admin/notifications', label: 'Notifications', end: false, Icon: IconBell },
   { to: '/admin/settings', label: 'Settings', end: false, Icon: IconSettings },
 ];
 
 const ADMIN_MOBILE_PRIMARY: NavEntry[] = [
   { to: '/admin', label: 'Home', end: true, Icon: IconHome },
   { to: '/admin/quotes', label: 'Quotes', end: false, Icon: IconQuotes },
+  { to: '/admin/orders', label: 'Orders', end: false, Icon: IconOrders },
   { to: '/admin/inventory', label: 'Inventory', end: false, Icon: IconSpool },
-  { to: '/admin/pricing', label: 'Pricing', end: false, Icon: IconTag },
 ];
 
 export function AdminLayout({ children }: { children: ReactNode }) {
@@ -47,9 +51,13 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const [checking, setChecking] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
 
-  const isMoreRouteActive = ['/admin/catalogue', '/admin/printers', '/admin/settings'].some((p) =>
-    location.pathname.startsWith(p),
-  );
+  const isMoreRouteActive = [
+    '/admin/catalogue',
+    '/admin/pricing',
+    '/admin/printers',
+    '/admin/notifications',
+    '/admin/settings',
+  ].some((p) => location.pathname.startsWith(p));
 
   useEffect(() => {
     let active = true;
@@ -186,6 +194,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               </button>
             </div>
             <div className="bottom-sheet-nav">
+              <Link to="/admin/pricing" className="btn btn-secondary">
+                <IconTag size={17} />
+                Pricing Rules
+              </Link>
               <Link to="/admin/catalogue" className="btn btn-secondary">
                 <IconCatalogue size={17} />
                 Filament Catalogue
@@ -193,6 +205,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               <Link to="/admin/printers" className="btn btn-secondary">
                 <IconPrinter size={17} />
                 Printers
+              </Link>
+              <Link to="/admin/notifications" className="btn btn-secondary">
+                <IconBell size={17} />
+                Notifications
               </Link>
               <Link to="/admin/settings" className="btn btn-secondary">
                 <IconSettings size={17} />

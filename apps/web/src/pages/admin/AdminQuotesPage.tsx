@@ -6,7 +6,7 @@ import {
   formatDuration,
   type OrderStatus,
 } from '@cv3dp/core';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   api,
   type AdminCatalogueProduct,
@@ -245,7 +245,34 @@ export function AdminQuotesPage() {
                   <div className="xsmall mono soft">PRICING SNAPSHOT v{detail.quote.pricingVersionNumber}</div>
                   <h2 className="mono">{detail.quote.quoteNumber}</h2>
                 </div>
-                <span className="badge badge-accent">{detail.quote.statusLabel}</span>
+                <div className="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                  <span className="badge badge-accent">{detail.quote.statusLabel}</span>
+                  {(detail.quote.acceptedAt ||
+                    [
+                      'awaiting_deposit',
+                      'deposit_received',
+                      'awaiting_filament_purchase',
+                      'filament_ordered',
+                      'awaiting_filament_delivery',
+                      'ready_to_print',
+                      'printing',
+                      'print_failed',
+                      'reprinting',
+                      'quality_inspection',
+                      'ready_for_pickup',
+                      'pickup_scheduled',
+                      'completed',
+                      'uncollected',
+                      'refunded',
+                    ].includes(detail.quote.status)) && (
+                    <Link
+                      to={`/admin/orders?selected=${detail.quote.id}`}
+                      className="btn btn-primary btn-sm"
+                    >
+                      Manage Order &amp; Payments →
+                    </Link>
+                  )}
+                </div>
               </div>
 
               <ul className="spec-list">

@@ -11,6 +11,8 @@ import { PoliciesPage } from './pages/PoliciesPage.tsx';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage.tsx';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage.tsx';
 import { AdminQuotesPage } from './pages/admin/AdminQuotesPage.tsx';
+import { AdminOrdersPage } from './pages/admin/AdminOrdersPage.tsx';
+import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage.tsx';
 import { AdminInventoryPage } from './pages/admin/AdminInventoryPage.tsx';
 import { AdminCataloguePage } from './pages/admin/AdminCataloguePage.tsx';
 import { AdminPricingPage } from './pages/admin/AdminPricingPage.tsx';
@@ -33,10 +35,12 @@ export function App() {
           <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route path="/admin" element={<AdminLayout><AdminDashboardPage /></AdminLayout>} />
           <Route path="/admin/quotes" element={<AdminLayout><AdminQuotesPage /></AdminLayout>} />
+          <Route path="/admin/orders" element={<AdminLayout><AdminOrdersPage /></AdminLayout>} />
           <Route path="/admin/inventory" element={<AdminLayout><AdminInventoryPage /></AdminLayout>} />
           <Route path="/admin/catalogue" element={<AdminLayout><AdminCataloguePage /></AdminLayout>} />
           <Route path="/admin/pricing" element={<AdminLayout><AdminPricingPage /></AdminLayout>} />
           <Route path="/admin/printers" element={<AdminLayout><AdminPrintersPage /></AdminLayout>} />
+          <Route path="/admin/notifications" element={<AdminLayout><AdminNotificationsPage /></AdminLayout>} />
           <Route path="/admin/settings" element={<AdminLayout><AdminSettingsPage /></AdminLayout>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
