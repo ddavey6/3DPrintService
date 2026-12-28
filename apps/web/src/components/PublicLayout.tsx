@@ -1,0 +1,106 @@
+import { useState, type ReactNode } from 'react';
+import { Link, NavLink } from 'react-router-dom';
+import { usePublicConfig } from '../context/ConfigContext.tsx';
+import { ThemeToggle } from './ThemeToggle.tsx';
+
+const NAV_ITEMS = [
+  { to: '/estimate', label: 'Estimate' },
+  { to: '/quote', label: 'Request Quote' },
+  { to: '/materials', label: 'Materials' },
+  { to: '/track', label: 'Track Order' },
+  { to: '/policies', label: 'Policies' },
+];
+
+export function PublicLayout({ children }: { children: ReactNode }) {
+  const { config } = usePublicConfig();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div>
+      <header className="site-header">
+        <div className="container site-header-inner">
+          <Link to="/" className="brand-link" onClick={() => setMenuOpen(false)}>
+            <span className="brand-mark" aria-hidden="true">CV</span>
+            <span>{config.business.businessName}</span>
+          </Link>
+
+          <nav className="nav-desktop" aria-label="Main navigation">
+            {NAV_ITEMS.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="header-actions">
+            <ThemeToggle />
+            <button
+              type="button"
+              id="mobile-menu-toggle"
+              className="mobile-menu-btn"
+              onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav-drawer"
+            >
+              {menuOpen ? 'Close' : 'Menu'}
+            </button>
+          </div>
+        </div>
+
+        {menuOpen && (
+          <nav id="mobile-nav-drawer" className="nav-mobile-drawer" aria-label="Mobile navigation">
+            {NAV_ITEMS.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}
+                onClick={() => setMenuOpen(false)}
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+        )}
+      </header>
+
+      <main className="page-main">
+        <div className="container">{children}</div>
+      </main>
+
+      <footer className="site-footer">
+        <div className="container footer-grid">
+          <div className="stack-sm">
+            <h3>{config.business.businessName}</h3>
+            <p className="small muted">{config.business.publicPickupArea} — Local pickup only (no shipping).</p>
+            <p className="small soft">
+              Interac e-Transfer deposits · Pricing v{config.pricing.versionNumber} · Prices in CAD
+            </p>
+          </div>
+          <div>
+            <h4>Quick Links</h4>
+            <div className="footer-links">
+              <Link to="/estimate">Instant Estimate Calculator</Link>
+              <Link to="/quote">Request a Quote</Link>
+              <Link to="/materials">Materials & Rates</Link>
+              <Link to="/track">Track Existing Order</Link>
+            </div>
+          </div>
+          <div>
+            <h4>Policies & Contact</h4>
+            <div className="footer-links">
+              <Link to="/policies">Deposits, Refunds & Terms</Link>
+              {config.business.contactEmail && (
+                <a href={`mailto:${config.business.contactEmail}`}>{config.business.contactEmail}</a>
+              )}
+              <Link to="/admin">Owner Admin</Link>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}

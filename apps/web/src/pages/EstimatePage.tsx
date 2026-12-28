@@ -1,0 +1,543 @@
+import { useMemo, useState } from 'react';
+import {
+  calculateQuote,
+  formatCad,
+  formatDuration,
+  type QuoteCalculationInput,
+  type QuoteCalculationResult,
+} from '@cv3dp/core';
+import { Link } from 'react-router-dom';
+import { api } from '../api/client.ts';
+import { usePublicConfig } from '../context/ConfigContext.tsx';
+
+interface EditableFilament {
+  id: number;
+  materialCode: string;
+  colourName: string;
+  grams: string;
+}
+
+interface EditablePlate {
+  id: number;
+  name: string;
+  copies: string;
+  quantitiesAlreadyMultiplied: boolean;
+  hours: string;
+  minutes: string;
+  filaments: EditableFilament[];
+}
+
+export function EstimatePage() {
+  const { config } = usePublicConfig();
+  const { pricing } = config;
+  const defaultMaterial = pricing.rules.materials[0]?.code ?? 'PLA_BASIC';
+
+  const [nextId, setNextId] = useState(10);
+  const [plates, setPlates] = useState<EditablePlate[]>([
+    {
+      id: 1,
+      name: 'Plate 1',
+      copies: '1',
+      quantitiesAlreadyMultiplied: false,
+      hours: '4',
+      minutes: '0',
+      filaments: [{ id: 2, materialCode: defaultMaterial, colourName: '', grams: '100' }],
+    },
+  ]);
+  const [cadHours, setCadHours] = useState('0');
+  const [finishingHours, setFinishingHours] = useState('0');
+  const [isRush, setIsRush] = useState(false);
+  const [stockStatus, setStockStatus] = useState<'in_stock' | 'insufficient_stock' | 'special_order'>('in_stock');
+  const [serverVerified, setServerVerified] = useState<QuoteCalculationResult | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+
+  const calcInput: QuoteCalculationInput = useMemo(
+    () => ({
+      plates: plates.map((p) => ({
+        name: p.name,
+        copies: Math.max(1, Math.floor(Number(p.copies) || 1)),
+        quantitiesAlreadyMultiplied: p.quantitiesAlreadyMultiplied,
+        printTimeMinutes:
+          Math.max(0, Number(p.hours) || 0) * 60 + Math.max(0, Number(p.minutes) || 0),
+        filaments: p.filaments.map((f) => ({
+          materialCode: f.materialCode,
+          colourName: f.colourName.trim() || undefined,
+          totalGrams: Math.max(0, Number(f.grams) || 0),
+        })),
+      })),
+      cadDesignHours: Math.max(0, Number(cadHours) || 0),
+      finishingHours: Math.max(0, Number(finishingHours) || 0),
+      isRush,
+      stockStatus,
+      classification: 'instant_estimate',
+    }),
+    [plates, cadHours, finishingHours, isRush, stockStatus],
+  );
+
+  const estimate = useMemo(
+    () => calculateQuote(calcInput, pricing.rules),
+    [calcInput, pricing.rules],
+  );
+
+  const shownEstimate = serverVerified ?? estimate;
+
+  const clearServerVerification = () => {
+    if (serverVerified) setServerVerified(null);
+    if (verifyError) setVerifyError(null);
+  };
+
+  const updatePlate = (plateId: number, patch: Partial<EditablePlate>) => {
+    clearServerVerification();
+    setPlates((prev) => prev.map((p) => (p.id === plateId ? { ...p, ...patch } : p)));
+  };
+
+  const addPlate = () => {
+    clearServerVerification();
+    const id1 = nextId;
+    const id2 = nextId + 1;
+    setNextId((n) => n + 2);
+    setPlates((prev) => [
+      ...prev,
+      {
+        id: id1,
+        name: `Plate ${prev.length + 1}`,
+        copies: '1',
+        quantitiesAlreadyMultiplied: false,
+        hours: '0',
+        minutes: '0',
+        filaments: [{ id: id2, materialCode: defaultMaterial, colourName: '', grams: '0' }],
+      },
+    ]);
+  };
+
+  const removePlate = (plateId: number) => {
+    clearServerVerification();
+    setPlates((prev) => (prev.length > 1 ? prev.filter((p) => p.id !== plateId) : prev));
+  };
+
+  const addFilament = (plateId: number) => {
+    clearServerVerification();
+    const id = nextId;
+    setNextId((n) => n + 1);
+    setPlates((prev) =>
+      prev.map((p) =>
+        p.id === plateId
+          ? {
+              ...p,
+              filaments: [
+                ...p.filaments,
+                { id, materialCode: defaultMaterial, colourName: '', grams: '0' },
+              ],
+            }
+          : p,
+      ),
+    );
+  };
+
+  const updateFilament = (plateId: number, filId: number, patch: Partial<EditableFilament>) => {
+    clearServerVerification();
+    setPlates((prev) =>
+      prev.map((p) =>
+        p.id === plateId
+          ? {
+              ...p,
+              filaments: p.filaments.map((f) => (f.id === filId ? { ...f, ...patch } : f)),
+            }
+          : p,
+      ),
+    );
+  };
+
+  const removeFilament = (plateId: number, filId: number) => {
+    clearServerVerification();
+    setPlates((prev) =>
+      prev.map((p) =>
+        p.id === plateId && p.filaments.length > 1
+          ? { ...p, filaments: p.filaments.filter((f) => f.id !== filId) }
+          : p,
+      ),
+    );
+  };
+
+  const handleServerVerify = async () => {
+    setVerifying(true);
+    setVerifyError(null);
+    try {
+      const res = await api.calculateEstimate(calcInput);
+      setServerVerified(res.estimate);
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Unable to verify estimate.');
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const firstPlate = plates[0];
+  const firstFil = firstPlate?.filaments[0];
+  const prefillParams = new URLSearchParams();
+  if (firstFil) {
+    prefillParams.set('material', firstFil.materialCode);
+    if (firstFil.colourName) prefillParams.set('colour', firstFil.colourName);
+  }
+  if (shownEstimate.totalFilamentGrams > 0) {
+    prefillParams.set('grams', String(shownEstimate.totalFilamentGrams));
+  }
+  if (shownEstimate.totalPrintMinutes > 0) {
+    prefillParams.set('minutes', String(shownEstimate.totalPrintMinutes));
+  }
+  if (isRush) prefillParams.set('rush', '1');
+
+  return (
+    <div className="stack-lg">
+      <div className="section-header" style={{ marginBottom: 0 }}>
+        <h1>Instant Estimate Calculator</h1>
+        <p className="muted">
+          Know your sliced grams and printing time from Bambu Studio or MakerWorld? Enter them below for an immediate CAD estimate.
+        </p>
+      </div>
+
+      <div className="callout callout-warn">
+        <strong>Instant Estimate — Not a Binding Quote.</strong> Final pricing is confirmed only after we review and slice your model in Bambu Studio (including supports, purge, and prime tower filament).
+      </div>
+
+      <div className="estimate-layout">
+        <div className="stack">
+          {plates.map((plate, pIdx) => (
+            <div key={plate.id} className="plate-box stack">
+              <div className="row-between">
+                <h3>{plate.name || `Plate ${pIdx + 1}`}</h3>
+                {plates.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => removePlate(plate.id)}
+                  >
+                    Remove Plate
+                  </button>
+                )}
+              </div>
+
+              <div className="grid-3">
+                <div className="field">
+                  <label htmlFor={`plate-copies-${plate.id}`}>Copies</label>
+                  <input
+                    id={`plate-copies-${plate.id}`}
+                    className="input mono"
+                    type="number"
+                    min="1"
+                    max="500"
+                    value={plate.copies}
+                    onChange={(e) => updatePlate(plate.id, { copies: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor={`plate-hours-${plate.id}`}>Print Hours</label>
+                  <input
+                    id={`plate-hours-${plate.id}`}
+                    className="input mono"
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={plate.hours}
+                    onChange={(e) => updatePlate(plate.id, { hours: e.target.value })}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor={`plate-mins-${plate.id}`}>Print Minutes</label>
+                  <input
+                    id={`plate-mins-${plate.id}`}
+                    className="input mono"
+                    type="number"
+                    min="0"
+                    max="59"
+                    step="1"
+                    value={plate.minutes}
+                    onChange={(e) => updatePlate(plate.id, { minutes: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <label className="checkbox-row xsmall muted" style={{ minHeight: 'auto', padding: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={plate.quantitiesAlreadyMultiplied}
+                  onChange={(e) =>
+                    updatePlate(plate.id, { quantitiesAlreadyMultiplied: e.target.checked })
+                  }
+                />
+                <span>Entered grams and time already include all copies on this plate (do not multiply again)</span>
+              </label>
+
+              {plate.filaments.map((fil) => (
+                <div key={fil.id} className="filament-row">
+                  <div className="field">
+                    <label htmlFor={`fil-mat-${fil.id}`}>Material</label>
+                    <select
+                      id={`fil-mat-${fil.id}`}
+                      className="select"
+                      value={fil.materialCode}
+                      onChange={(e) =>
+                        updateFilament(plate.id, fil.id, { materialCode: e.target.value })
+                      }
+                    >
+                      {pricing.rules.materials.map((m) => (
+                        <option key={m.code} value={m.code}>
+                          {m.name} ({formatCad(m.ratePer100gCents)}/100g)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor={`fil-col-${fil.id}`}>Colour (optional)</label>
+                    <input
+                      id={`fil-col-${fil.id}`}
+                      className="input"
+                      type="text"
+                      placeholder="e.g. Matte Black"
+                      value={fil.colourName}
+                      onChange={(e) =>
+                        updateFilament(plate.id, fil.id, { colourName: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label htmlFor={`fil-g-${fil.id}`}>Total grams</label>
+                    <input
+                      id={`fil-g-${fil.id}`}
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={fil.grams}
+                      onChange={(e) =>
+                        updateFilament(plate.id, fil.id, { grams: e.target.value })
+                      }
+                    />
+                  </div>
+
+                  {plate.filaments.length > 1 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => removeFilament(plate.id, fil.id)}
+                      aria-label="Remove filament"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              ))}
+
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => addFilament(plate.id)}
+                >
+                  + Add Another Material / Colour
+                </button>
+              </div>
+            </div>
+          ))}
+
+          <div className="row">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={addPlate}>
+              + Add Another Build Plate
+            </button>
+          </div>
+
+          <div className="panel stack">
+            <h3>Options &amp; Additional Services</h3>
+            <div className="grid-3 align-end">
+              <div className="field">
+                <label htmlFor="est-cad-hours">
+                  CAD Design (hrs) · {formatCad(pricing.rules.cadDesignHourlyCents)}/hr
+                </label>
+                <input
+                  id="est-cad-hours"
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  step="0.25"
+                  value={cadHours}
+                  onChange={(e) => {
+                    clearServerVerification();
+                    setCadHours(e.target.value);
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="est-fin-hours">
+                  Finishing / Assembly (hrs) · {formatCad(pricing.rules.finishingHourlyCents)}/hr
+                </label>
+                <input
+                  id="est-fin-hours"
+                  className="input mono"
+                  type="number"
+                  min="0"
+                  step="0.25"
+                  value={finishingHours}
+                  onChange={(e) => {
+                    clearServerVerification();
+                    setFinishingHours(e.target.value);
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="est-stock">Expected Availability</label>
+                <select
+                  id="est-stock"
+                  className="select"
+                  value={stockStatus}
+                  onChange={(e) => {
+                    clearServerVerification();
+                    setStockStatus(
+                      e.target.value as 'in_stock' | 'insufficient_stock' | 'special_order',
+                    );
+                  }}
+                >
+                  <option value="in_stock">In stock (standard)</option>
+                  <option value="insufficient_stock">Limited / restock needed</option>
+                  <option value="special_order">Special-order colour</option>
+                </select>
+              </div>
+            </div>
+
+            <label className="checkbox-row">
+              <input
+                id="est-rush-toggle"
+                type="checkbox"
+                checked={isRush}
+                onChange={(e) => {
+                  clearServerVerification();
+                  setIsRush(e.target.checked);
+                }}
+              />
+              <span>
+                <strong>Rush order</strong> (+{pricing.rules.rushSurchargePercent}% surcharge, {pricing.rules.rushDepositPercent}% deposit)
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <aside className="panel panel-lg sticky-summary stack-sm" aria-live="polite">
+          <div className="row-between">
+            <h3>Estimate Summary</h3>
+            <span className="badge badge-warn">Non-binding</span>
+          </div>
+          <p className="xsmall soft">
+            Pricing v{pricing.versionNumber} · {shownEstimate.totalFilamentGrams} g ·{' '}
+            {formatDuration(shownEstimate.totalPrintMinutes)}
+          </p>
+
+          <div className="summary-lines">
+            <div className="summary-line">
+              <span className="muted">Material charge</span>
+              <span className="mono">{formatCad(shownEstimate.materialTotalCents)}</span>
+            </div>
+            <div className="summary-line">
+              <span className="muted">Machine time</span>
+              <span className="mono">{formatCad(shownEstimate.machineTotalCents)}</span>
+            </div>
+            {shownEstimate.minimumOrderAdjustmentCents > 0 && (
+              <div className="summary-line">
+                <span className="muted">Minimum order adjustment</span>
+                <span className="mono">{formatCad(shownEstimate.minimumOrderAdjustmentCents)}</span>
+              </div>
+            )}
+            {shownEstimate.cadDesignCents > 0 && (
+              <div className="summary-line">
+                <span className="muted">CAD design</span>
+                <span className="mono">{formatCad(shownEstimate.cadDesignCents)}</span>
+              </div>
+            )}
+            {shownEstimate.finishingCents > 0 && (
+              <div className="summary-line">
+                <span className="muted">Finishing &amp; assembly</span>
+                <span className="mono">{formatCad(shownEstimate.finishingCents)}</span>
+              </div>
+            )}
+            {shownEstimate.rushSurchargeCents > 0 && (
+              <div className="summary-line">
+                <span className="muted">Rush surcharge</span>
+                <span className="mono">{formatCad(shownEstimate.rushSurchargeCents)}</span>
+              </div>
+            )}
+            {shownEstimate.gstCents > 0 && (
+              <div className="summary-line">
+                <span className="muted">GST ({pricing.rules.gstRatePercent}%)</span>
+                <span className="mono">{formatCad(shownEstimate.gstCents)}</span>
+              </div>
+            )}
+            {shownEstimate.pstCents > 0 && (
+              <div className="summary-line">
+                <span className="muted">BC PST ({pricing.rules.pstRatePercent}%)</span>
+                <span className="mono">{formatCad(shownEstimate.pstCents)}</span>
+              </div>
+            )}
+
+            <div className="summary-line summary-line-total">
+              <span>Estimated Total</span>
+              <span id="est-total-value" className="mono">
+                {formatCad(shownEstimate.grandTotalCents)}
+              </span>
+            </div>
+
+            <div className="summary-line summary-line-deposit">
+              <span>Estimated Deposit</span>
+              <span id="est-deposit-value" className="mono">
+                {formatCad(shownEstimate.depositCents)}
+              </span>
+            </div>
+            <div className="summary-line small">
+              <span className="muted">Est. balance at pickup</span>
+              <span className="mono">{formatCad(shownEstimate.balanceAtPickupCents)}</span>
+            </div>
+          </div>
+
+          <p className="xsmall muted">
+            <strong>Deposit rule:</strong> {shownEstimate.depositReason}
+          </p>
+          <p className="xsmall muted">
+            <strong>Est. turnaround:</strong> {shownEstimate.turnaroundMinDays}–{shownEstimate.turnaroundMaxDays} business days (local Courtenay pickup, free).
+          </p>
+
+          {!pricing.rules.gstEnabled && !pricing.rules.pstEnabled && (
+            <p className="xsmall soft">Applicable taxes (if any) are confirmed on your reviewed quote.</p>
+          )}
+
+          {serverVerified && (
+            <div className="callout callout-ok xsmall">Server-verified against Pricing v{pricing.versionNumber}.</div>
+          )}
+          {verifyError && <div className="callout callout-danger xsmall">{verifyError}</div>}
+
+          <div className="stack-sm" style={{ marginTop: '12px' }}>
+            <Link
+              to={`/quote?${prefillParams.toString()}`}
+              className="btn btn-primary"
+              style={{ width: '100%' }}
+            >
+              Continue to Quote Request
+            </Link>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleServerVerify}
+              disabled={verifying}
+              style={{ width: '100%' }}
+            >
+              {verifying ? 'Verifying...' : 'Verify Estimate with Server'}
+            </button>
+          </div>
+
+          <p className="xsmall soft" style={{ marginTop: '8px' }}>
+            Don&apos;t know grams or print time? <Link to="/quote">Skip the calculator and submit a model link</Link> for a free review.
+          </p>
+        </aside>
+      </div>
+    </div>
+  );
+}
