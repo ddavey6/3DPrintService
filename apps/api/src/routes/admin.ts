@@ -6,6 +6,8 @@ import {
   adminQuoteUpdateSchema,
   businessSettingsSchema,
   canTransitionOrderStatus,
+  formatCad,
+  requiresDepositBeforeProduction,
   type OrderStatus,
   type PricingRules,
   type QuoteCalculationResult,
@@ -20,6 +22,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from '../lib/crypto.ts';
+import { getBrevoSentTodayCount } from '../lib/notifications.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
 import {
   ensureSeeded,
@@ -28,6 +31,7 @@ import {
   writeAuditLog,
 } from '../lib/seed.ts';
 import { inventoryRoutes } from './inventory.ts';
+import { checkDepositGateForQuote, orderRoutes } from './orders.ts';
 import { workbenchRoutes } from './workbench.ts';
 
 const SESSION_COOKIE_NAME = 'cv3dp_admin_session';
@@ -228,77 +232,131 @@ adminRoutes.get('/auth/me', requireAdmin, async (c) => {
 adminRoutes.use('*', requireAdmin);
 adminRoutes.route('/', inventoryRoutes);
 adminRoutes.route('/', workbenchRoutes);
+adminRoutes.route('/', orderRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
-  const [statusCounts, activePricing, printerCountRow, recentQuotes, spoolStats, resCountRow, lowStockRows] =
-    await Promise.all([
-      c.env.DB.prepare(
-        `SELECT status, COUNT(*) as cnt FROM quotes GROUP BY status`,
-      ).all<{ status: string; cnt: number }>(),
-      getActivePricingVersion(c.env.DB),
-      c.env.DB.prepare('SELECT COUNT(*) as cnt FROM printers').first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        `SELECT q.id, q.quote_number, q.status, q.customer_name, q.model_repository,
-                q.is_rush, q.estimated_total_cents, q.created_at, p.version_number as pricing_version_number
-         FROM quotes q
-         JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
-         ORDER BY q.created_at DESC
-         LIMIT 6`,
-      ).all<{
-        id: number;
-        quote_number: string;
-        status: OrderStatus;
-        customer_name: string;
-        model_repository: string | null;
-        is_rush: number;
-        estimated_total_cents: number | null;
-        created_at: string;
-        pricing_version_number: number;
+  const nowIso = new Date().toISOString();
+  const [
+    statusCounts,
+    activePricing,
+    printerCountRow,
+    recentQuotes,
+    spoolStats,
+    resCountRow,
+    lowStockRows,
+    confirmedOrdersRes,
+    paymentTotalsRow,
+    brevoSentToday,
+  ] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT status, COUNT(*) as cnt FROM quotes GROUP BY status`,
+    ).all<{ status: string; cnt: number }>(),
+    getActivePricingVersion(c.env.DB),
+    c.env.DB.prepare('SELECT COUNT(*) as cnt FROM printers').first<{ cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT q.id, q.quote_number, q.status, q.customer_name, q.model_repository,
+              q.is_rush, q.estimated_total_cents, q.created_at, p.version_number as pricing_version_number
+       FROM quotes q
+       JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
+       ORDER BY q.created_at DESC
+       LIMIT 6`,
+    ).all<{
+      id: number;
+      quote_number: string;
+      status: OrderStatus;
+      customer_name: string;
+      model_repository: string | null;
+      is_rush: number;
+      estimated_total_cents: number | null;
+      created_at: string;
+      pricing_version_number: number;
+    }>(),
+    c.env.DB.prepare(
+      `SELECT COUNT(*) as active_spools,
+              COALESCE(SUM(remaining_g), 0) as total_physical_g,
+              COALESCE(SUM(reserved_g), 0) as total_reserved_g,
+              COALESCE(SUM(CASE WHEN (remaining_g - reserved_g) < ?1 THEN 1 ELSE 0 END), 0) as low_stock_count
+       FROM spools WHERE status = 'active'`,
+    )
+      .bind(LOW_STOCK_THRESHOLD_G)
+      .first<{
+        active_spools: number;
+        total_physical_g: number;
+        total_reserved_g: number;
+        low_stock_count: number;
       }>(),
-      c.env.DB.prepare(
-        `SELECT COUNT(*) as active_spools,
-                COALESCE(SUM(remaining_g), 0) as total_physical_g,
-                COALESCE(SUM(reserved_g), 0) as total_reserved_g,
-                COALESCE(SUM(CASE WHEN (remaining_g - reserved_g) < ?1 THEN 1 ELSE 0 END), 0) as low_stock_count
-         FROM spools WHERE status = 'active'`,
-      )
-        .bind(LOW_STOCK_THRESHOLD_G)
-        .first<{
-          active_spools: number;
-          total_physical_g: number;
-          total_reserved_g: number;
-          low_stock_count: number;
-        }>(),
-      c.env.DB.prepare(
-        `SELECT COUNT(*) as cnt FROM spool_reservations WHERE status = 'active'`,
-      ).first<{ cnt: number }>(),
-      c.env.DB.prepare(
-        `SELECT s.id, s.spool_code, s.remaining_g, s.reserved_g, s.location,
-                p.colour_name, p.material_code, p.swatch_hex
-         FROM spools s
-         JOIN filament_products p ON p.id = s.product_id
-         WHERE s.status = 'active' AND (s.remaining_g - s.reserved_g) < ?1
-         ORDER BY (s.remaining_g - s.reserved_g) ASC
-         LIMIT 5`,
-      )
-        .bind(LOW_STOCK_THRESHOLD_G)
-        .all<{
-          id: number;
-          spool_code: string;
-          remaining_g: number;
-          reserved_g: number;
-          location: string;
-          colour_name: string;
-          material_code: string;
-          swatch_hex: string;
-        }>(),
-    ]);
+    c.env.DB.prepare(
+      `SELECT COUNT(*) as cnt FROM spool_reservations WHERE status = 'active'`,
+    ).first<{ cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT s.id, s.spool_code, s.remaining_g, s.reserved_g, s.location,
+              p.colour_name, p.material_code, p.swatch_hex
+       FROM spools s
+       JOIN filament_products p ON p.id = s.product_id
+       WHERE s.status = 'active' AND (s.remaining_g - s.reserved_g) < ?1
+       ORDER BY (s.remaining_g - s.reserved_g) ASC
+       LIMIT 5`,
+    )
+      .bind(LOW_STOCK_THRESHOLD_G)
+      .all<{
+        id: number;
+        spool_code: string;
+        remaining_g: number;
+        reserved_g: number;
+        location: string;
+        colour_name: string;
+        material_code: string;
+        swatch_hex: string;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT q.id, q.status, q.approved_total_cents, q.pickup_deadline_at,
+              COALESCE(SUM(CASE WHEN pay.entry_type = 'refund' THEN -pay.amount_cents ELSE pay.amount_cents END), 0) as net_paid_cents
+       FROM quotes q
+       LEFT JOIN payments pay ON pay.quote_id = q.id
+       WHERE q.status IN (
+         'awaiting_deposit', 'deposit_received', 'awaiting_filament_purchase',
+         'filament_ordered', 'awaiting_filament_delivery', 'ready_to_print',
+         'printing', 'print_failed', 'reprinting', 'quality_inspection',
+         'ready_for_pickup', 'pickup_scheduled', 'uncollected'
+       )
+       GROUP BY q.id`,
+    ).all<{
+      id: number;
+      status: OrderStatus;
+      approved_total_cents: number | null;
+      pickup_deadline_at: string | null;
+      net_paid_cents: number;
+    }>(),
+    c.env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN entry_type = 'refund' THEN -amount_cents ELSE amount_cents END), 0) as net_collected_cents
+       FROM payments`,
+    ).first<{ net_collected_cents: number }>(),
+    getBrevoSentTodayCount(c.env.DB),
+  ]);
 
   const countsByStatus: Record<string, number> = {};
   let totalQuotes = 0;
   for (const row of statusCounts.results ?? []) {
     countsByStatus[row.status] = row.cnt;
     totalQuotes += row.cnt;
+  }
+
+  let overduePickup = 0;
+  let outstandingBalanceCents = 0;
+  for (const ord of confirmedOrdersRes.results ?? []) {
+    if (
+      ord.status === 'uncollected' ||
+      ((ord.status === 'ready_for_pickup' || ord.status === 'pickup_scheduled') &&
+        ord.pickup_deadline_at &&
+        ord.pickup_deadline_at < nowIso)
+    ) {
+      overduePickup += 1;
+    }
+    const total = Number(ord.approved_total_cents ?? 0);
+    const netPaid = Math.max(0, Number(ord.net_paid_cents ?? 0));
+    if (total > netPaid) {
+      outstandingBalanceCents += total - netPaid;
+    }
   }
 
   return c.json({
@@ -308,6 +366,23 @@ adminRoutes.get('/dashboard', async (c) => {
       awaitingReview:
         (countsByStatus.awaiting_review ?? 0) + (countsByStatus.awaiting_slicing ?? 0),
       awaitingDeposit: countsByStatus.awaiting_deposit ?? 0,
+      awaitingFilament:
+        (countsByStatus.awaiting_filament_purchase ?? 0) +
+        (countsByStatus.filament_ordered ?? 0) +
+        (countsByStatus.awaiting_filament_delivery ?? 0),
+      inProduction:
+        (countsByStatus.deposit_received ?? 0) +
+        (countsByStatus.ready_to_print ?? 0) +
+        (countsByStatus.printing ?? 0) +
+        (countsByStatus.print_failed ?? 0) +
+        (countsByStatus.reprinting ?? 0) +
+        (countsByStatus.quality_inspection ?? 0),
+      readyForPickup:
+        (countsByStatus.ready_for_pickup ?? 0) + (countsByStatus.pickup_scheduled ?? 0),
+      overduePickup,
+      outstandingBalanceCents,
+      netCollectedCents: Math.max(0, Number(paymentTotalsRow?.net_collected_cents ?? 0)),
+      brevoSentToday,
       activePricingVersion: activePricing.versionNumber,
       printerCount: printerCountRow?.cnt ?? 0,
       activeSpoolCount: spoolStats?.active_spools ?? 0,
@@ -587,9 +662,19 @@ adminRoutes.patch('/quotes/:id', async (c) => {
     return c.json({ error: 'Invalid quote update.', issues: parsed.error.flatten().fieldErrors }, 400);
   }
 
-  const current = await c.env.DB.prepare('SELECT id, status, admin_notes, quote_number FROM quotes WHERE id = ?1')
+  const current = await c.env.DB.prepare(
+    `SELECT id, status, admin_notes, quote_number, approved_total_cents, approved_deposit_cents
+     FROM quotes WHERE id = ?1`,
+  )
     .bind(id)
-    .first<{ id: number; status: OrderStatus; admin_notes: string; quote_number: string }>();
+    .first<{
+      id: number;
+      status: OrderStatus;
+      admin_notes: string;
+      quote_number: string;
+      approved_total_cents: number | null;
+      approved_deposit_cents: number | null;
+    }>();
 
   if (!current) {
     return c.json({ error: 'Quote not found.' }, 404);
@@ -604,6 +689,23 @@ adminRoutes.patch('/quotes/:id', async (c) => {
         },
         409,
       );
+    }
+    if (requiresDepositBeforeProduction(nextStatus)) {
+      const gate = await checkDepositGateForQuote(
+        c.env.DB,
+        id,
+        current.approved_total_cents,
+        current.approved_deposit_cents,
+      );
+      if (!gate.ok) {
+        return c.json(
+          {
+            error: `Required deposit (${formatCad(gate.paymentSummary.requiredDepositCents)}) must be verified before moving to "${ORDER_STATUS_LABELS[nextStatus]}". Record the payment in Orders.`,
+            code: 'DEPOSIT_REQUIRED',
+          },
+          409,
+        );
+      }
     }
   }
 

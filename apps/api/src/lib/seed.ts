@@ -1,5 +1,7 @@
 import {
   DEFAULT_BUSINESS_SETTINGS,
+  DEFAULT_NOTIFICATION_SETTINGS,
+  DEFAULT_NOTIFICATION_TEMPLATES,
   DEFAULT_PRICING_RULES,
   DEFAULT_PRINTERS,
   type BusinessSettings,
@@ -103,7 +105,23 @@ export async function getBusinessSettings(db: D1Database): Promise<BusinessSetti
     .prepare('SELECT settings_json FROM business_settings WHERE id = 1')
     .first<{ settings_json: string }>();
   if (!row) return DEFAULT_BUSINESS_SETTINGS;
-  return JSON.parse(row.settings_json) as BusinessSettings;
+  const parsed = JSON.parse(row.settings_json) as BusinessSettings;
+  const existingNotif = parsed.notifications;
+  const existingTemplates = new Map(
+    (existingNotif?.templates ?? []).map((t) => [t.eventType, t]),
+  );
+  const mergedTemplates = DEFAULT_NOTIFICATION_TEMPLATES.map(
+    (def) => existingTemplates.get(def.eventType) ?? def,
+  );
+  return {
+    ...DEFAULT_BUSINESS_SETTINGS,
+    ...parsed,
+    notifications: {
+      ...DEFAULT_NOTIFICATION_SETTINGS,
+      ...(existingNotif ?? {}),
+      templates: mergedTemplates,
+    },
+  };
 }
 
 export interface ActivePricingVersion {

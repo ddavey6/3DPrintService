@@ -13,7 +13,9 @@ import {
 } from '@cv3dp/core';
 import { Hono } from 'hono';
 import type { HonoEnv } from '../types.ts';
-import { writeAuditLog } from '../lib/seed.ts';
+import { decryptToken } from '../lib/crypto.ts';
+import { notifyCustomerOrderEvent } from '../lib/notifications.ts';
+import { getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import { resolveFileStorage } from '../lib/storage.ts';
 
 export const workbenchRoutes = new Hono<HonoEnv>();
@@ -589,7 +591,8 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
   }
 
   const quote = await c.env.DB.prepare(
-    `SELECT q.id, q.quote_number, q.status, q.pricing_snapshot_json, q.reviewed_input_json,
+    `SELECT q.id, q.quote_number, q.status, q.customer_name, q.customer_email, q.public_token_enc,
+            q.pricing_snapshot_json, q.reviewed_input_json,
             p.version_number as pricing_version_number
      FROM quotes q
      JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
@@ -600,6 +603,9 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       id: number;
       quote_number: string;
       status: OrderStatus;
+      customer_name: string;
+      customer_email: string;
+      public_token_enc: string;
       pricing_snapshot_json: string;
       reviewed_input_json: string | null;
       pricing_version_number: number;
@@ -767,6 +773,28 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       expiresAt: expiresAtIso,
     },
   });
+
+  try {
+    const settings = await getBusinessSettings(c.env.DB);
+    const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+    const rawToken = quote.public_token_enc
+      ? await decryptToken(quote.public_token_enc, ipSalt)
+      : null;
+    await notifyCustomerOrderEvent(c.env, settings, {
+      quoteId: id,
+      quoteNumber: quote.quote_number,
+      customerName: quote.customer_name,
+      customerEmail: quote.customer_email,
+      eventType: 'quote_ready',
+      totalCents: result.grandTotalCents,
+      depositCents: result.depositCents,
+      balanceCents: result.balanceAtPickupCents,
+      trackingPath: rawToken ? `/track/${rawToken}` : null,
+      customNote: parsed.data.publicNote,
+    });
+  } catch {
+    // Notification errors must not fail quote approval
+  }
 
   return c.json({
     ok: true,

@@ -13,6 +13,13 @@ export interface Env {
   GOOGLE_DRIVE_CLIENT_SECRET?: string;
   GOOGLE_DRIVE_REFRESH_TOKEN?: string;
   GOOGLE_DRIVE_FOLDER_ID?: string;
+  BREVO_API_KEY?: string;
+  BREVO_SENDER_EMAIL?: string;
+  BREVO_SENDER_NAME?: string;
+  ADMIN_NOTIFICATION_EMAIL?: string;
+  NTFY_SERVER_URL?: string;
+  NTFY_TOPIC?: string;
+  NTFY_AUTH_TOKEN?: string;
 }
 
 export interface AdminUserContext {

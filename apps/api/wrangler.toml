@@ -58,3 +58,13 @@ migrations_dir = "migrations"
 # - GOOGLE_DRIVE_REFRESH_TOKEN
 # - GOOGLE_DRIVE_FOLDER_ID
 # See docs/STORAGE_GOOGLE_DRIVE.md for zero-card setup instructions.
+#
+# Stage 4 free notification secrets (set via `wrangler secret put` — never commit values):
+# - BREVO_API_KEY
+# - BREVO_SENDER_EMAIL
+# - BREVO_SENDER_NAME (optional, defaults to business name)
+# - ADMIN_NOTIFICATION_EMAIL (optional, falls back to contactEmail)
+# - NTFY_SERVER_URL (optional, defaults to https://ntfy.sh)
+# - NTFY_TOPIC (unguessable random topic name for private iPhone push alerts)
+# - NTFY_AUTH_TOKEN (optional, only if self-hosting authenticated ntfy)
+# See docs/NOTIFICATIONS.md for zero-cost setup instructions.

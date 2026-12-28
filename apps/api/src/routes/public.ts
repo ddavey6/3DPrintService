@@ -3,13 +3,18 @@ import {
   LOW_STOCK_THRESHOLD_G,
   MAX_FILES_PER_QUOTE,
   MAX_UPLOAD_BYTES,
+  PICKUP_ADDRESS_RELEASE_STATUSES,
   calculateQuote,
   classifyProductAvailability,
+  computeBcSupplyDateIso,
+  formatCad,
   modelDimensionsSchema,
   parseSlicerFile,
+  publicPickupRequestSchema,
   publicQuoteAcceptSchema,
   publicQuoteRequestSchema,
   quoteCalculationInputSchema,
+  shouldReleasePickupAddress,
   toCustomerFriendlyStatus,
   toPublicBusinessSettings,
   validateExternalModelUrl,
@@ -30,10 +35,12 @@ import {
   sha256Hex,
   sha256HexBytes,
 } from '../lib/crypto.ts';
+import { notifyAdminEvent, notifyCustomerOrderEvent } from '../lib/notifications.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
 import { ensureSeeded, getActivePricingVersion, getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import { resolveFileStorage } from '../lib/storage.ts';
 import { verifyTurnstileToken } from '../lib/turnstile.ts';
+import { loadOrderPayments } from './orders.ts';
 
 export const publicRoutes = new Hono<HonoEnv>();
 
@@ -443,6 +450,35 @@ publicRoutes.post('/quotes', async (c) => {
     .bind(quoteId, now)
     .run();
 
+  try {
+    const settings = await getBusinessSettings(c.env.DB);
+    await Promise.all([
+      notifyCustomerOrderEvent(c.env, settings, {
+        quoteId,
+        quoteNumber,
+        customerName: data.customerName,
+        customerEmail: data.customerEmail.toLowerCase(),
+        eventType: 'quote_requested',
+        totalCents: estimate?.grandTotalCents ?? null,
+        depositCents: estimate?.depositCents ?? null,
+        balanceCents: estimate?.balanceAtPickupCents ?? null,
+        trackingPath: `/track/${trackingToken}`,
+      }),
+      notifyAdminEvent(c.env, settings, {
+        quoteId,
+        quoteNumber,
+        eventType: 'quote_requested',
+        title: `${data.isRush ? '[RUSH] ' : ''}New Quote Request ${quoteNumber}`,
+        message: `${data.customerName} submitted a ${data.isRush ? 'RUSH ' : ''}request (qty ${data.quantity}${estimate ? `, est. ${formatCad(estimate.grandTotalCents)}` : ', needs slicing'}).`,
+        priority: data.isRush ? 'high' : 'default',
+        tags: data.isRush ? ['rotating_light', 'incoming_envelope'] : ['incoming_envelope'],
+        adminPath: `/admin/quotes?selected=${quoteId}`,
+      }),
+    ]);
+  } catch {
+    // Notifications must never break quote submissions
+  }
+
   return c.json(
     {
       quoteNumber,
@@ -684,6 +720,9 @@ publicRoutes.get('/quotes/:token', async (c) => {
             q.quality_requirement, q.is_rush, q.estimate_json,
             q.approved_quote_json, q.approved_total_cents, q.approved_deposit_cents,
             q.approved_at, q.quote_expires_at, q.accepted_at,
+            q.deposit_confirmed_at, q.ready_for_pickup_at, q.pickup_scheduled_at,
+            q.pickup_deadline_at, q.pickup_notes, q.completed_at,
+            q.filament_supplier_eta, q.bc_supply_date, q.acceptance_snapshot_json,
             q.created_at, q.updated_at, p.version_number as pricing_version_number
      FROM quotes q
      JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
@@ -712,6 +751,15 @@ publicRoutes.get('/quotes/:token', async (c) => {
       approved_at: string | null;
       quote_expires_at: string | null;
       accepted_at: string | null;
+      deposit_confirmed_at: string | null;
+      ready_for_pickup_at: string | null;
+      pickup_scheduled_at: string | null;
+      pickup_deadline_at: string | null;
+      pickup_notes: string;
+      completed_at: string | null;
+      filament_supplier_eta: string | null;
+      bc_supply_date: string | null;
+      acceptance_snapshot_json: string | null;
       created_at: string;
       updated_at: string;
       pricing_version_number: number;
@@ -721,24 +769,46 @@ publicRoutes.get('/quotes/:token', async (c) => {
     return c.json({ error: 'Quote or order not found.' }, 404);
   }
 
-  const filesRes = await c.env.DB.prepare(
-    `SELECT id, sanitized_filename, file_ext, file_kind, size_bytes, dimensions_json, metadata_json, expires_at, created_at
-     FROM quote_files
-     WHERE quote_id = ?1 AND deleted_at IS NULL
-     ORDER BY created_at ASC`,
-  )
-    .bind(row.id)
-    .all<{
-      id: number;
-      sanitized_filename: string;
-      file_ext: string;
-      file_kind: string;
-      size_bytes: number;
-      dimensions_json: string | null;
-      metadata_json: string;
-      expires_at: string;
-      created_at: string;
-    }>();
+  const [filesRes, eventsRes, settings, paymentsLoaded] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT id, sanitized_filename, file_ext, file_kind, size_bytes, dimensions_json, metadata_json, expires_at, created_at
+       FROM quote_files
+       WHERE quote_id = ?1 AND deleted_at IS NULL
+       ORDER BY created_at ASC`,
+    )
+      .bind(row.id)
+      .all<{
+        id: number;
+        sanitized_filename: string;
+        file_ext: string;
+        file_kind: string;
+        size_bytes: number;
+        dimensions_json: string | null;
+        metadata_json: string;
+        expires_at: string;
+        created_at: string;
+      }>(),
+    c.env.DB.prepare(
+      `SELECT from_status, to_status, created_at
+       FROM quote_events
+       WHERE quote_id = ?1
+       ORDER BY created_at ASC, id ASC`,
+    )
+      .bind(row.id)
+      .all<{ from_status: string | null; to_status: OrderStatus; created_at: string }>(),
+    getBusinessSettings(c.env.DB),
+    loadOrderPayments(
+      c.env.DB,
+      row.id,
+      Number(row.approved_total_cents ?? 0),
+      Number(row.approved_deposit_cents ?? 0),
+    ),
+  ]);
+
+  const { payments, paymentSummary } = paymentsLoaded;
+  const approvedQuoteParsed = row.approved_quote_json
+    ? (JSON.parse(row.approved_quote_json) as QuoteCalculationResult & { publicNote?: string })
+    : null;
 
   let depositInstructions: {
     interacEmail: string;
@@ -746,20 +816,88 @@ publicRoutes.get('/quotes/:token', async (c) => {
     reference: string;
     instructions: string;
   } | null = null;
-  if (row.status === 'awaiting_deposit' && row.approved_deposit_cents !== null) {
-    const settings = await getBusinessSettings(c.env.DB);
-    const amountStr = `$${(row.approved_deposit_cents / 100).toFixed(2)} CAD`;
+  if (
+    row.status === 'awaiting_deposit' &&
+    row.approved_deposit_cents !== null &&
+    !paymentSummary.depositSatisfied
+  ) {
+    const amountDueNow = Math.max(0, paymentSummary.depositRemainingCents);
+    const amountStr = `$${(amountDueNow / 100).toFixed(2)} CAD`;
     const renderedInstructions = settings.eTransferInstructionsTemplate
       .replace(/\{\{AMOUNT\}\}/g, amountStr)
       .replace(/\{\{INTERAC_EMAIL\}\}/g, settings.interacEmail)
       .replace(/\{\{REFERENCE\}\}/g, row.quote_number);
-    // Strict privacy: never return privatePickupAddress here (releases only at ready_for_pickup in Stage 4).
     depositInstructions = {
       interacEmail: settings.interacEmail,
-      depositCents: row.approved_deposit_cents,
+      depositCents: amountDueNow,
       reference: row.quote_number,
       instructions: renderedInstructions,
     };
+  }
+
+  // Strict privacy gate: private residential pickup address is released ONLY
+  // in ready_for_pickup / pickup_scheduled / uncollected AND after deposit is satisfied.
+  const canReleasePickupAddress = shouldReleasePickupAddress(
+    row.status,
+    paymentSummary.depositSatisfied,
+  );
+  const pickupDetails = canReleasePickupAddress
+    ? {
+        address: settings.privatePickupAddress,
+        pickupArea: settings.publicPickupArea,
+        pickupNotes: row.pickup_notes || '',
+        scheduledAt: row.pickup_scheduled_at,
+        deadlineAt: row.pickup_deadline_at,
+        balanceDueCents: paymentSummary.balanceDueCents,
+        interacEmail: paymentSummary.balanceDueCents > 0 ? settings.interacEmail : null,
+        reference: row.quote_number,
+        contactEmail: settings.contactEmail,
+        contactPhone: settings.contactPhone,
+      }
+    : null;
+
+  const isFilamentStage =
+    row.status === 'awaiting_filament_purchase' ||
+    row.status === 'filament_ordered' ||
+    row.status === 'awaiting_filament_delivery';
+
+  const bcDisclosure = row.acceptance_snapshot_json
+    ? JSON.parse(row.acceptance_snapshot_json)
+    : approvedQuoteParsed
+      ? {
+          businessName: settings.businessName,
+          contactEmail: settings.contactEmail,
+          publicPickupArea: settings.publicPickupArea,
+          totalCents: approvedQuoteParsed.grandTotalCents,
+          depositCents: approvedQuoteParsed.depositCents,
+          balanceCents: approvedQuoteParsed.balanceAtPickupCents,
+          turnaroundMinDays: approvedQuoteParsed.turnaroundMinDays,
+          turnaroundMaxDays: approvedQuoteParsed.turnaroundMaxDays,
+          bcSupplyDate:
+            row.bc_supply_date ??
+            computeBcSupplyDateIso(
+              row.approved_at ?? row.created_at,
+              approvedQuoteParsed.turnaroundMaxDays ?? 3,
+            ),
+          pickupDeadlineDays: settings.pickupDeadlineDays,
+          cancellationSummary:
+            'Custom 3D prints are made to order. Deposits may be refunded if cancelled before printing or special-order filament purchase begins (BC BPCPA disclosure).',
+        }
+      : null;
+
+  // Build customer-friendly milestone timeline without leaking internal notes/transitions.
+  const customerTimeline: Array<{ label: string; stage: string; createdAt: string }> = [];
+  for (const ev of eventsRes.results ?? []) {
+    if (ev.from_status === ev.to_status) continue;
+    const friendly = toCustomerFriendlyStatus(ev.to_status);
+    const last = customerTimeline[customerTimeline.length - 1];
+    if (!last || last.label !== friendly.label) {
+      customerTimeline.push({
+        label: friendly.label,
+        stage: friendly.stage,
+        createdAt: ev.created_at,
+      });
+    }
   }
 
   return c.json({
@@ -779,13 +917,28 @@ publicRoutes.get('/quotes/:token', async (c) => {
     isRush: row.is_rush === 1,
     pricingVersionNumber: row.pricing_version_number,
     estimate: row.estimate_json ? (JSON.parse(row.estimate_json) as QuoteCalculationResult) : null,
-    approvedQuote: row.approved_quote_json
-      ? (JSON.parse(row.approved_quote_json) as QuoteCalculationResult & { publicNote?: string })
-      : null,
+    approvedQuote: approvedQuoteParsed,
     approvedAt: row.approved_at,
     quoteExpiresAt: row.quote_expires_at,
     acceptedAt: row.accepted_at,
+    depositConfirmedAt: row.deposit_confirmed_at,
+    readyForPickupAt: row.ready_for_pickup_at,
+    completedAt: row.completed_at,
     depositInstructions,
+    paymentSummary: row.approved_total_cents !== null ? paymentSummary : null,
+    paymentHistory: payments.map((p) => ({
+      id: p.id,
+      entryType: p.entryType,
+      entryLabel: p.entryLabel,
+      methodLabel: p.methodLabel,
+      amountCents: p.amountCents,
+      referenceCode: p.referenceCode,
+      receivedAt: p.receivedAt,
+    })),
+    pickupDetails,
+    filamentSupplierEta: isFilamentStage ? row.filament_supplier_eta : null,
+    bcDisclosure,
+    customerTimeline,
     // Public file metadata only (never storageKey, sha256, or download URL)
     files: (filesRes.results ?? []).map((f) => ({
       id: f.id,
@@ -833,7 +986,9 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
 
   const tokenHash = await sha256Hex(token);
   const row = await c.env.DB.prepare(
-    `SELECT id, quote_number, status, approved_quote_json, approved_deposit_cents, quote_expires_at, notes
+    `SELECT id, quote_number, status, customer_name, customer_email,
+            approved_quote_json, approved_total_cents, approved_deposit_cents,
+            quote_expires_at, notes
      FROM quotes WHERE public_token_hash = ?1`,
   )
     .bind(tokenHash)
@@ -841,7 +996,10 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
       id: number;
       quote_number: string;
       status: OrderStatus;
+      customer_name: string;
+      customer_email: string;
       approved_quote_json: string | null;
+      approved_total_cents: number | null;
       approved_deposit_cents: number | null;
       quote_expires_at: string | null;
       notes: string;
@@ -861,6 +1019,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
     return c.json({ error: 'This reviewed quote has expired. Please contact us for an updated quote.' }, 409);
   }
 
+  const settings = await getBusinessSettings(c.env.DB);
   const nowIso = new Date().toISOString();
   const approvedObj = JSON.parse(row.approved_quote_json) as QuoteCalculationResult & {
     publicNote?: string;
@@ -869,6 +1028,23 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
     ...approvedObj,
     classification: 'confirmed_order' as const,
     isBindingQuote: true,
+  };
+  const bcSupplyDate = computeBcSupplyDateIso(nowIso, approvedObj.turnaroundMaxDays ?? 3);
+  const acceptanceSnapshot = {
+    businessName: settings.businessName,
+    contactEmail: settings.contactEmail,
+    publicPickupArea: settings.publicPickupArea,
+    totalCents: row.approved_total_cents ?? approvedObj.grandTotalCents,
+    depositCents: row.approved_deposit_cents,
+    balanceCents: Math.max(0, (row.approved_total_cents ?? approvedObj.grandTotalCents) - row.approved_deposit_cents),
+    turnaroundMinDays: approvedObj.turnaroundMinDays,
+    turnaroundMaxDays: approvedObj.turnaroundMaxDays,
+    bcSupplyDate,
+    pickupDeadlineDays: settings.pickupDeadlineDays,
+    cancellationSummary:
+      'Custom 3D prints are made to order. Deposits may be refunded if cancelled before printing or special-order filament purchase begins (BC BPCPA disclosure).',
+    acceptedAt: nowIso,
+    ipHash: ipH,
   };
 
   const stepEvents: Array<{ from: OrderStatus; to: OrderStatus }> =
@@ -888,11 +1064,20 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
      SET status = 'awaiting_deposit',
          approved_quote_json = ?1,
          accepted_at = ?2,
-         notes = ?3,
+         bc_supply_date = ?3,
+         acceptance_snapshot_json = ?4,
+         notes = ?5,
          updated_at = ?2
-     WHERE id = ?4`,
+     WHERE id = ?6`,
   )
-    .bind(JSON.stringify(confirmedObj), nowIso, updatedNotes, row.id)
+    .bind(
+      JSON.stringify(confirmedObj),
+      nowIso,
+      bcSupplyDate,
+      JSON.stringify(acceptanceSnapshot),
+      updatedNotes,
+      row.id,
+    )
     .run();
 
   for (const ev of stepEvents) {
@@ -909,11 +1094,25 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
     action: 'quote_accepted',
     entityType: 'quote',
     entityId: row.quote_number,
-    details: { depositCents: row.approved_deposit_cents },
+    details: { depositCents: row.approved_deposit_cents, bcSupplyDate },
     ipHash: ipH,
   });
 
-  const settings = await getBusinessSettings(c.env.DB);
+  try {
+    await notifyAdminEvent(c.env, settings, {
+      quoteId: row.id,
+      quoteNumber: row.quote_number,
+      eventType: 'quote_accepted',
+      title: `Quote Accepted: ${row.quote_number}`,
+      message: `${row.customer_name} accepted ${formatCad(acceptanceSnapshot.totalCents)}. Awaiting ${formatCad(row.approved_deposit_cents)} e-Transfer deposit.`,
+      priority: 'high',
+      tags: ['white_check_mark', 'dollar'],
+      adminPath: `/admin/orders?selected=${row.id}`,
+    });
+  } catch {
+    // Non-fatal
+  }
+
   const amountStr = `$${(row.approved_deposit_cents / 100).toFixed(2)} CAD`;
   const renderedInstructions = settings.eTransferInstructionsTemplate
     .replace(/\{\{AMOUNT\}\}/g, amountStr)
@@ -924,6 +1123,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
     status: 'awaiting_deposit',
     customerStatus: toCustomerFriendlyStatus('awaiting_deposit'),
     acceptedAt: nowIso,
+    bcDisclosure: acceptanceSnapshot,
     approvedQuote: confirmedObj,
     depositInstructions: {
       interacEmail: settings.interacEmail,
@@ -932,4 +1132,103 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
       instructions: renderedInstructions,
     },
   });
+});
+
+publicRoutes.post('/quotes/:token/pickup-request', async (c) => {
+  const ipSalt = c.env.SESSION_SECRET ?? 'cv3dp-local-salt';
+  const ipH = await hashIp(c.req.raw, ipSalt);
+  const rl = await checkRateLimit(c.env.DB, `pickup_req:${ipH}`, 10, 3600);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many pickup requests. Please try again later.' }, 429);
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const parsed = publicPickupRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json(
+      { error: 'Please provide a preferred pickup day/time window.' },
+      400,
+    );
+  }
+
+  const token = c.req.param('token')?.trim();
+  if (!token || token.length < 24 || token.length > 128) {
+    return c.json({ error: 'Invalid tracking link.' }, 404);
+  }
+
+  const tokenHash = await sha256Hex(token);
+  const row = await c.env.DB.prepare(
+    `SELECT id, quote_number, status, customer_name, pickup_notes
+     FROM quotes WHERE public_token_hash = ?1`,
+  )
+    .bind(tokenHash)
+    .first<{
+      id: number;
+      quote_number: string;
+      status: OrderStatus;
+      customer_name: string;
+      pickup_notes: string;
+    }>();
+
+  if (!row) {
+    return c.json({ error: 'Order not found.' }, 404);
+  }
+
+  const allowedSet = new Set<OrderStatus>(PICKUP_ADDRESS_RELEASE_STATUSES);
+  if (!allowedSet.has(row.status)) {
+    return c.json(
+      { error: 'Pickup window requests are only available once your print is ready for pickup.' },
+      409,
+    );
+  }
+
+  const nowIso = new Date().toISOString();
+  const preferredWindow = parsed.data.preferredWindow.trim();
+  const extraNote = parsed.data.note?.trim() ?? '';
+  const mergedNotes = extraNote
+    ? `${row.pickup_notes ? `${row.pickup_notes}\n` : ''}[Customer pickup note] ${extraNote}`
+    : row.pickup_notes;
+
+  await c.env.DB.prepare(
+    `UPDATE quotes
+     SET pickup_scheduled_at = ?1,
+         pickup_notes = ?2,
+         updated_at = ?3
+     WHERE id = ?4`,
+  )
+    .bind(preferredWindow, mergedNotes, nowIso, row.id)
+    .run();
+
+  await c.env.DB.prepare(
+    `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, note, created_at)
+     VALUES (?1, ?2, ?2, 'public', ?3, ?4)`,
+  )
+    .bind(row.id, row.status, `Customer requested pickup window: ${preferredWindow}`, nowIso)
+    .run();
+
+  try {
+    const settings = await getBusinessSettings(c.env.DB);
+    await notifyAdminEvent(c.env, settings, {
+      quoteId: row.id,
+      quoteNumber: row.quote_number,
+      eventType: 'pickup_requested',
+      title: `Pickup Requested: ${row.quote_number}`,
+      message: `${row.customer_name} requested pickup: ${preferredWindow}${extraNote ? ` (${extraNote})` : ''}.`,
+      priority: 'default',
+      tags: ['calendar'],
+      adminPath: `/admin/orders?selected=${row.id}`,
+      dedupeKey: `admin:pickup_requested:${row.quote_number}:${preferredWindow}`,
+      cooldownMinutes: 15,
+    });
+  } catch {
+    // Non-fatal
+  }
+
+  return c.json({ ok: true, scheduledAt: preferredWindow });
 });
