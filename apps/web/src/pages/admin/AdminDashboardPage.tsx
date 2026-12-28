@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { formatCad } from '@cv3dp/core';
+import { SPOOL_LOCATION_LABELS, formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
 import { api, type AdminDashboardResponse } from '../../api/client.ts';
+import { ColourSwatch } from '../../components/ColourSwatch.tsx';
 
 export function AdminDashboardPage() {
   const [data, setData] = useState<AdminDashboardResponse | null>(null);
@@ -22,11 +23,16 @@ export function AdminDashboardPage() {
       <div className="row-between">
         <div>
           <h1>Dashboard</h1>
-          <p className="small muted">Stage 1 overview — quick status across your studio.</p>
+          <p className="small muted">Quick studio status across quotes, filament stock, and reservations.</p>
         </div>
-        <Link to="/admin/quotes" className="btn btn-primary btn-sm">
-          Open Quotes
-        </Link>
+        <div className="row" style={{ gap: '8px' }}>
+          <Link to="/admin/inventory" className="btn btn-secondary btn-sm">
+            Inventory
+          </Link>
+          <Link to="/admin/quotes" className="btn btn-primary btn-sm">
+            Open Quotes
+          </Link>
+        </div>
       </div>
 
       <div className="grid-4">
@@ -35,18 +41,62 @@ export function AdminDashboardPage() {
           <div className="stat-value">{data.counts.newRequests}</div>
         </div>
         <div className="panel">
-          <div className="xsmall muted">Review / Slicing</div>
-          <div className="stat-value">{data.counts.awaitingReview}</div>
+          <div className="xsmall muted">Active Spools</div>
+          <div className="stat-value">{data.counts.activeSpoolCount}</div>
+          <div className="xsmall soft mono">
+            {data.counts.totalPhysicalGrams} g on hand
+          </div>
         </div>
         <div className="panel">
-          <div className="xsmall muted">Pricing Version</div>
-          <div className="stat-value">v{data.counts.activePricingVersion}</div>
+          <div className="xsmall muted">Low-Stock Alerts</div>
+          <div className="stat-value" style={{ color: data.counts.lowStockCount > 0 ? 'var(--color-copper)' : undefined }}>
+            {data.counts.lowStockCount}
+          </div>
         </div>
         <div className="panel">
-          <div className="xsmall muted">Printers</div>
-          <div className="stat-value">{data.counts.printerCount}</div>
+          <div className="xsmall muted">Active Reservations</div>
+          <div className="stat-value">{data.counts.activeReservationCount}</div>
+          <div className="xsmall soft mono">
+            {data.counts.totalReservedGrams} g held
+          </div>
         </div>
       </div>
+
+      {data.lowStockSpools.length > 0 && (
+        <div className="panel stack">
+          <div className="row-between">
+            <h2>Low-Stock Filament</h2>
+            <Link to="/admin/inventory?lowStock=1" className="small">
+              Manage spools
+            </Link>
+          </div>
+          <div className="stack-sm">
+            {data.lowStockSpools.map((s) => (
+              <Link
+                key={s.id}
+                to="/admin/inventory?lowStock=1"
+                className="quote-card"
+                style={{ textDecoration: 'none', color: 'inherit' }}
+              >
+                <div className="row-between">
+                  <div className="row" style={{ gap: '10px' }}>
+                    <ColourSwatch hex={s.swatchHex} size={22} />
+                    <div>
+                      <strong className="small">
+                        {s.materialCode.replace(/_/g, ' ')} — {s.colourName}
+                      </strong>
+                      <div className="xsmall mono soft">
+                        {s.spoolCode} · {SPOOL_LOCATION_LABELS[s.location]}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="badge badge-warn mono">{s.availableG} g avail</span>
+                </div>
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="panel stack">
         <div className="row-between">
@@ -92,7 +142,7 @@ export function AdminDashboardPage() {
       </div>
 
       <div className="callout small muted">
-        <strong>Coming next:</strong> Stage 2 adds spool-level filament inventory &amp; reservations. Stage 3 adds Google Drive file uploads, 3D preview, sliced <code>.gcode.3mf</code> import, and screenshot OCR. Stage 4 adds Interac e-Transfer confirmations plus email &amp; <code>ntfy</code> push alerts.
+        <strong>Studio status:</strong> Pricing <strong>v{data.counts.activePricingVersion}</strong> · {data.counts.printerCount} printers configured. Next up: Stage 3 adds Google Drive file uploads, 3D model preview, sliced <code>.gcode.3mf</code> import, and screenshot OCR.
       </div>
     </div>
   );

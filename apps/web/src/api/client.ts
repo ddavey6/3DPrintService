@@ -1,11 +1,14 @@
 import type {
+  AvailabilityStatus,
   BusinessSettings,
+  CustomerFriendlyStatus,
   OrderStatus,
   PricingRules,
   PublicBusinessSettings,
   QuoteCalculationInput,
   QuoteCalculationResult,
-  CustomerFriendlyStatus,
+  SpoolLocation,
+  SpoolStatus,
 } from '@cv3dp/core';
 
 export interface PublicPrinterInfo {
@@ -37,6 +40,182 @@ export interface PublicConfigResponse {
   };
 }
 
+export interface PublicCatalogueItem {
+  id: number;
+  manufacturer: string;
+  materialCode: string;
+  materialType: string;
+  materialName: string;
+  productName: string;
+  colourName: string;
+  colourCode: string;
+  swatchHex: string;
+  swatchHexes: string[];
+  nominalWeightG: number;
+  format: string;
+  characteristics: string;
+  printerCompatibility: string[];
+  amsCompatible: boolean;
+  specialOrderable: boolean;
+  ratePer100gCents: number;
+  availabilityStatus: AvailabilityStatus;
+  availableGrams: number;
+  turnaroundMinDays: number;
+  turnaroundMaxDays: number;
+}
+
+export interface AdminCatalogueProduct {
+  id: number;
+  externalSource: string;
+  externalId: string | null;
+  manufacturer: string;
+  materialCode: string;
+  materialName: string;
+  materialType: string;
+  productName: string;
+  colourName: string;
+  colourCode: string;
+  sku: string;
+  swatchHex: string;
+  swatchHexes: string[];
+  nominalWeightG: number;
+  emptySpoolWeightG: number;
+  retailPriceCadCents: number | null;
+  format: 'spool' | 'refill';
+  supplierUrl: string;
+  characteristics: string;
+  printerCompatibility: string[];
+  amsCompatible: boolean;
+  specialOrderable: boolean;
+  isActive: boolean;
+  physicalGrams: number;
+  reservedGrams: number;
+  availableGrams: number;
+  overReservedGrams: number;
+  activeSpoolCount: number;
+  availabilityStatus: AvailabilityStatus;
+  ratePer100gCents: number;
+  updatedAt: string;
+}
+
+export interface AdminSpool {
+  id: number;
+  spoolCode: string;
+  productId: number;
+  manufacturer: string;
+  materialCode: string;
+  materialType: string;
+  productName: string;
+  colourName: string;
+  colourCode: string;
+  swatchHex: string;
+  swatchHexes: string[];
+  rfidUid: string | null;
+  originalWeightG: number;
+  remainingG: number;
+  reservedG: number;
+  availableG: number;
+  isOverReserved: boolean;
+  overReservedG: number;
+  remainingPercent: number;
+  isLowStock: boolean;
+  emptySpoolWeightG: number;
+  purchaseDate: string | null;
+  purchaseCostCadCents: number | null;
+  retailReplacementCadCents: number | null;
+  location: SpoolLocation;
+  printerId: number | null;
+  printerName: string | null;
+  amsSlot: number | null;
+  status: SpoolStatus;
+  lastMeasuredAt: string;
+  measurementSource: string;
+  measurementReliability: number;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SpoolAdjustmentEntry {
+  id: number;
+  previousG: number;
+  newG: number;
+  deltaG: number;
+  method: string;
+  reason: string;
+  isPersonalPrint: boolean;
+  grossWeightG: number | null;
+  tareWeightG: number | null;
+  quoteId: number | null;
+  actorType: string;
+  createdAt: string;
+}
+
+export interface AdminReservation {
+  id: number;
+  quoteId: number | null;
+  quoteNumber: string | null;
+  orderReference: string;
+  spoolId: number;
+  spoolCode: string;
+  spoolLocation: SpoolLocation;
+  productId: number;
+  manufacturer: string;
+  materialCode: string;
+  colourName: string;
+  swatchHex: string;
+  estimatedGrams: number;
+  reservePercent: number;
+  reservedGrams: number;
+  status: string;
+  riskLevel: string;
+  notes: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface AllocationPlanResponse {
+  product: { id: number; nominal_weight_g: number; colour_name: string; material_code: string };
+  reservePercent: number;
+  plan: {
+    canFulfill: boolean;
+    requiresSpoolChange: boolean;
+    needsSpecialOrder: boolean;
+    requiredGrams: number;
+    allocatedGrams: number;
+    shortfallGrams: number;
+    recommendedSpoolsToOrder: number;
+    reprintWarning: boolean;
+    allocations: Array<{
+      spoolId: number;
+      spoolCode: string;
+      location: SpoolLocation;
+      amsSlot: number | null;
+      availableBeforeG: number;
+      allocateGrams: number;
+    }>;
+  };
+}
+
+export interface ImportPreviewRow {
+  rowIndex: number;
+  valid: boolean;
+  errors: string[];
+  isDuplicate: boolean;
+  duplicateReason?: string;
+  existingProductId?: number | null;
+  matchedProductId?: number | null;
+  normalized: Record<string, unknown>;
+}
+
+export interface ImportPreviewResponse {
+  total: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  rows: ImportPreviewRow[];
+}
+
 export interface TrackedQuoteResponse {
   quoteNumber: string;
   status: OrderStatus;
@@ -46,7 +225,7 @@ export interface TrackedQuoteResponse {
   externalModelUrl: string | null;
   modelRepository: string | null;
   modelDescription: string;
-  materials: Array<{ materialCode: string; colourName: string }>;
+  materials: Array<{ materialCode: string; colourName: string; productId?: number }>;
   quantity: number;
   dimensionsScale: string;
   intendedUse: string;
@@ -73,8 +252,24 @@ export interface AdminDashboardResponse {
     awaitingDeposit: number;
     activePricingVersion: number;
     printerCount: number;
+    activeSpoolCount: number;
+    lowStockCount: number;
+    activeReservationCount: number;
+    totalPhysicalGrams: number;
+    totalReservedGrams: number;
   };
   countsByStatus: Record<string, number>;
+  lowStockSpools: Array<{
+    id: number;
+    spoolCode: string;
+    materialCode: string;
+    colourName: string;
+    swatchHex: string;
+    location: SpoolLocation;
+    remainingG: number;
+    reservedG: number;
+    availableG: number;
+  }>;
   recentQuotes: Array<{
     id: number;
     quoteNumber: string;
@@ -119,7 +314,7 @@ export interface AdminQuoteDetail {
     externalModelUrl: string | null;
     modelRepository: string | null;
     modelDescription: string;
-    materials: Array<{ materialCode: string; colourName: string }>;
+    materials: Array<{ materialCode: string; colourName: string; productId?: number }>;
     quantity: number;
     dimensionsScale: string;
     intendedUse: string;
@@ -211,6 +406,16 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getPublicConfig: () => apiRequest<PublicConfigResponse>('/api/public/config'),
+  getPublicCatalogue: (params?: { material?: string; availability?: string; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.material) qs.set('material', params.material);
+    if (params?.availability) qs.set('availability', params.availability);
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ pricingVersionNumber: number; count: number; items: PublicCatalogueItem[] }>(
+      `/api/public/catalogue${suffix}`,
+    );
+  },
   calculateEstimate: (input: QuoteCalculationInput) =>
     apiRequest<{ pricingVersionNumber: number; estimate: QuoteCalculationResult }>(
       '/api/public/estimate',
@@ -263,4 +468,138 @@ export const api = {
       body: JSON.stringify(settings),
     }),
   getPrinters: () => apiRequest<{ printers: AdminPrinterInfo[] }>('/api/admin/printers'),
+
+  // Stage 2: Catalogue, Spools, Adjustments, Bulk Import & Atomic Reservations
+  listAdminCatalogue: (params?: { material?: string; manufacturer?: string; stocked?: boolean; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.material) qs.set('material', params.material);
+    if (params?.manufacturer) qs.set('manufacturer', params.manufacturer);
+    if (params?.stocked) qs.set('stocked', '1');
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ count: number; manufacturers: string[]; products: AdminCatalogueProduct[] }>(
+      `/api/admin/catalogue${suffix}`,
+    );
+  },
+  createCatalogueProduct: (body: Record<string, unknown>) =>
+    apiRequest<{ ok: boolean; id: number }>('/api/admin/catalogue', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  updateCatalogueProduct: (id: number, body: Record<string, unknown>) =>
+    apiRequest<{ ok: boolean; id: number; updatedAt: string }>(`/api/admin/catalogue/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  previewCatalogueImport: (rows: Record<string, unknown>[]) =>
+    apiRequest<ImportPreviewResponse>('/api/admin/catalogue/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ rows }),
+    }),
+  commitCatalogueImport: (rows: Record<string, unknown>[], duplicateStrategy: 'skip' | 'update') =>
+    apiRequest<{ ok: boolean; created: number; updated: number; skipped: number }>(
+      '/api/admin/catalogue/import/commit',
+      { method: 'POST', body: JSON.stringify({ rows, duplicateStrategy }) },
+    ),
+
+  listSpools: (params?: { material?: string; location?: string; status?: string; lowStock?: boolean; q?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.material) qs.set('material', params.material);
+    if (params?.location) qs.set('location', params.location);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.lowStock) qs.set('lowStock', '1');
+    if (params?.q) qs.set('q', params.q);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ count: number; spools: AdminSpool[] }>(`/api/admin/spools${suffix}`);
+  },
+  createSpool: (body: Record<string, unknown>) =>
+    apiRequest<{ ok: boolean; id: number; spoolCode: string }>('/api/admin/spools', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getSpoolDetail: (id: number) =>
+    apiRequest<{
+      spool: AdminSpool;
+      adjustments: SpoolAdjustmentEntry[];
+      reservations: Array<{
+        id: number;
+        orderReference: string;
+        quoteId: number | null;
+        estimatedGrams: number;
+        reservePercent: number;
+        reservedGrams: number;
+        status: string;
+        riskLevel: string;
+        notes: string;
+        createdAt: string;
+        resolvedAt: string | null;
+      }>;
+    }>(`/api/admin/spools/${id}`),
+  updateSpool: (id: number, body: Record<string, unknown>) =>
+    apiRequest<{ ok: boolean; id: number }>(`/api/admin/spools/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  adjustSpool: (id: number, body: Record<string, unknown>) =>
+    apiRequest<{
+      ok: boolean;
+      spoolId: number;
+      previousG: number;
+      remainingG: number;
+      reservedG: number;
+      availableG: number;
+      overReserved: boolean;
+      deltaG: number;
+      status: SpoolStatus;
+    }>(`/api/admin/spools/${id}/adjust`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  previewSpoolImport: (rows: Record<string, unknown>[]) =>
+    apiRequest<ImportPreviewResponse>('/api/admin/inventory/import/preview', {
+      method: 'POST',
+      body: JSON.stringify({ rows }),
+    }),
+  commitSpoolImport: (
+    rows: Record<string, unknown>[],
+    duplicateStrategy: 'skip' | 'update',
+    createMissingProducts = true,
+  ) =>
+    apiRequest<{ ok: boolean; created: number; updated: number; skipped: number }>(
+      '/api/admin/inventory/import/commit',
+      { method: 'POST', body: JSON.stringify({ rows, duplicateStrategy, createMissingProducts }) },
+    ),
+
+  listReservations: (params?: { status?: string; quoteId?: number; spoolId?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.status) qs.set('status', params.status);
+    if (params?.quoteId) qs.set('quoteId', String(params.quoteId));
+    if (params?.spoolId) qs.set('spoolId', String(params.spoolId));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ reservations: AdminReservation[] }>(`/api/admin/reservations${suffix}`);
+  },
+  planAllocation: (body: {
+    productId: number;
+    estimatedGrams: number;
+    reservePercent?: number;
+    allowMultiSpoolSwap?: boolean;
+  }) =>
+    apiRequest<AllocationPlanResponse>('/api/admin/reservations/plan', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  createReservations: (body: Record<string, unknown>) =>
+    apiRequest<{ ok: boolean; ids: number[] }>('/api/admin/reservations', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  resolveReservation: (
+    id: number,
+    body: { action: 'consume' | 'release' | 'cancel'; actualConsumedGrams?: number; reason?: string },
+  ) =>
+    apiRequest<{ ok: boolean; id: number; status: string; consumedGrams?: number; remainingG?: number }>(
+      `/api/admin/reservations/${id}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
 };

@@ -1,18 +1,86 @@
-import { formatCad } from '@cv3dp/core';
+import { useEffect, useMemo, useState } from 'react';
+import { AVAILABILITY_LABELS, formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
+import { api, type PublicCatalogueItem } from '../api/client.ts';
+import { ColourSwatch } from '../components/ColourSwatch.tsx';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
+
+function availabilityBadgeClass(status: PublicCatalogueItem['availabilityStatus']): string {
+  switch (status) {
+    case 'in_stock':
+      return 'badge badge-ok';
+    case 'limited_stock':
+      return 'badge badge-warn';
+    case 'special_order':
+      return 'badge';
+    default:
+      return 'badge badge-danger';
+  }
+}
 
 export function MaterialsPage() {
   const { config } = usePublicConfig();
   const { pricing } = config;
+  const [items, setItems] = useState<PublicCatalogueItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [materialFilter, setMaterialFilter] = useState('');
+  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'in_stock' | 'special_order'>('all');
+  const [search, setSearch] = useState('');
+  const [showLimit, setShowLimit] = useState(36);
+
+  useEffect(() => {
+    setLoading(true);
+    api
+      .getPublicCatalogue()
+      .then((res) => {
+        setItems(res.items);
+        setError(null);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load colour availability.'))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((item) => {
+      if (materialFilter && item.materialCode !== materialFilter) return false;
+      if (
+        availabilityFilter === 'in_stock' &&
+        item.availabilityStatus !== 'in_stock' &&
+        item.availabilityStatus !== 'limited_stock'
+      ) {
+        return false;
+      }
+      if (availabilityFilter === 'special_order' && item.availabilityStatus !== 'special_order') {
+        return false;
+      }
+      if (q) {
+        const hay = `${item.manufacturer} ${item.materialName} ${item.productName} ${item.colourName} ${item.colourCode}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, materialFilter, availabilityFilter, search]);
+
+  const inStockCount = useMemo(
+    () =>
+      items.filter(
+        (i) => i.availabilityStatus === 'in_stock' || i.availabilityStatus === 'limited_stock',
+      ).length,
+    [items],
+  );
+
+  const visibleItems = filtered.slice(0, showLimit);
 
   return (
     <div className="stack-lg">
       <div className="section-header-row" style={{ marginBottom: 0 }}>
         <div>
-          <h1>Materials &amp; Rates</h1>
+          <h1>Materials &amp; Live Colours</h1>
           <p className="muted">
-            All rates are in Canadian dollars (CAD) per 100 grams of total sliced filament, plus {formatCad(pricing.rules.machineHourRateCents)}/hr machine time ({formatCad(pricing.rules.minimumOrderCents)} minimum order).
+            Priced in CAD per 100 g of total sliced filament, plus {formatCad(pricing.rules.machineHourRateCents)}/hr machine time ({formatCad(pricing.rules.minimumOrderCents)} minimum order).
           </p>
         </div>
         <Link to="/estimate" className="btn btn-primary btn-sm">
@@ -20,41 +88,192 @@ export function MaterialsPage() {
         </Link>
       </div>
 
-      <div className="callout">
-        <strong>Live Spool &amp; Colour Inventory (Stage 2):</strong> We stock a wide range of Bambu Lab colours and can special-order specific shades. Per-spool live stock levels are launching in Stage 2 — for now, tell us your preferred colour when requesting a quote.
-      </div>
+      {/* Live Colour Availability Browser */}
+      <section className="stack">
+        <div className="row-between">
+          <h2>Filament Colour Availability</h2>
+          <span className="small muted mono">
+            {inStockCount} in stock · {items.length} total colours
+          </span>
+        </div>
 
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Material</th>
-              <th>Price / 100g</th>
-              <th>Printers</th>
-              <th>Details</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pricing.rules.materials.map((m) => (
-              <tr key={m.code}>
-                <td>
-                  <strong>{m.name}</strong>
-                </td>
-                <td className="mono">{formatCad(m.ratePer100gCents)}</td>
-                <td>
-                  <div className="row" style={{ gap: '6px' }}>
-                    <span className="badge badge-accent">
-                      {m.requiresEnclosure ? 'X2D Enclosed' : 'X2D / A1 Mini'}
-                    </span>
-                    {!m.amsCompatible && <span className="badge">External Spool</span>}
-                  </div>
-                </td>
-                <td className="small muted">{m.description}</td>
+        <div className="row">
+          <input
+            id="materials-search"
+            className="input"
+            type="search"
+            placeholder="Search colour, brand, or finish..."
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setShowLimit(36);
+            }}
+            style={{ flex: 1, minWidth: '210px' }}
+          />
+          <div className="row" style={{ gap: '6px' }}>
+            <button
+              type="button"
+              className={`chip${availabilityFilter === 'all' ? ' active' : ''}`}
+              onClick={() => setAvailabilityFilter('all')}
+            >
+              All
+            </button>
+            <button
+              type="button"
+              className={`chip${availabilityFilter === 'in_stock' ? ' active' : ''}`}
+              onClick={() => setAvailabilityFilter('in_stock')}
+            >
+              In Stock
+            </button>
+            <button
+              type="button"
+              className={`chip${availabilityFilter === 'special_order' ? ' active' : ''}`}
+              onClick={() => setAvailabilityFilter('special_order')}
+            >
+              Special Order
+            </button>
+          </div>
+        </div>
+
+        <div className="chip-row" aria-label="Filter by material">
+          <button
+            type="button"
+            className={`chip${materialFilter === '' ? ' active' : ''}`}
+            onClick={() => {
+              setMaterialFilter('');
+              setShowLimit(36);
+            }}
+          >
+            All Materials
+          </button>
+          {pricing.rules.materials.map((m) => (
+            <button
+              key={m.code}
+              type="button"
+              className={`chip${materialFilter === m.code ? ' active' : ''}`}
+              onClick={() => {
+                setMaterialFilter(m.code);
+                setShowLimit(36);
+              }}
+            >
+              {m.name}
+            </button>
+          ))}
+        </div>
+
+        {loading && <p className="muted small">Loading live filament availability...</p>}
+        {error && <div className="callout callout-danger small">{error}</div>}
+
+        {!loading && filtered.length === 0 && (
+          <div className="panel small muted">
+            No matching colours found. Try clearing filters or request a custom filament in your quote.
+          </div>
+        )}
+
+        {!loading && visibleItems.length > 0 && (
+          <>
+            <div className="swatch-grid">
+              {visibleItems.map((item) => {
+                const quoteQs = new URLSearchParams({
+                  material: item.materialCode,
+                  colour: `${item.manufacturer} ${item.colourName}`.trim(),
+                  productId: String(item.id),
+                });
+                return (
+                  <article key={item.id} className="panel stack-sm">
+                    <div className="row-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+                      <div className="row" style={{ gap: '10px', flexWrap: 'nowrap', minWidth: 0 }}>
+                        <ColourSwatch
+                          hex={item.swatchHex}
+                          hexes={item.swatchHexes}
+                          size={28}
+                          translucent={item.materialCode === 'PETG_TRANSLUCENT'}
+                          label={item.colourName}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <h3 style={{ fontSize: '0.98rem' }}>{item.colourName}</h3>
+                          <div className="xsmall muted">
+                            {item.manufacturer} · {item.materialName}
+                          </div>
+                        </div>
+                      </div>
+                      <span className={availabilityBadgeClass(item.availabilityStatus)}>
+                        {AVAILABILITY_LABELS[item.availabilityStatus]}
+                      </span>
+                    </div>
+
+                    <div className="row-between small">
+                      <span className="mono" style={{ fontWeight: 700 }}>
+                        {formatCad(item.ratePer100gCents)} / 100g
+                      </span>
+                      <span className="xsmall soft">
+                        {item.turnaroundMinDays}–{item.turnaroundMaxDays} bus. days
+                      </span>
+                    </div>
+
+                    <div className="row-between">
+                      <span className="xsmall soft">
+                        {item.printerCompatibility.includes('A1_MINI') ? 'X2D / A1 Mini' : 'X2D Enclosed'}
+                        {item.amsCompatible ? ' · AMS' : ' · External'}
+                      </span>
+                      <Link to={`/quote?${quoteQs.toString()}`} className="btn btn-secondary btn-sm">
+                        Quote This Colour
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {filtered.length > visibleItems.length && (
+              <div style={{ textAlign: 'center' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowLimit((n) => n + 36)}
+                >
+                  Show More ({filtered.length - visibleItems.length} remaining)
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      <section className="stack">
+        <h2>Base Material Pricing Table</h2>
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Material</th>
+                <th>Price / 100g</th>
+                <th>Printers</th>
+                <th>Details</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {pricing.rules.materials.map((m) => (
+                <tr key={m.code}>
+                  <td>
+                    <strong>{m.name}</strong>
+                  </td>
+                  <td className="mono">{formatCad(m.ratePer100gCents)}</td>
+                  <td>
+                    <div className="row" style={{ gap: '6px' }}>
+                      <span className="badge badge-accent">
+                        {m.requiresEnclosure ? 'X2D Enclosed' : 'X2D / A1 Mini'}
+                      </span>
+                      {!m.amsCompatible && <span className="badge">External Spool</span>}
+                    </div>
+                  </td>
+                  <td className="small muted">{m.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <div className="grid-2">
         <div className="panel stack-sm">

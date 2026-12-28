@@ -1,13 +1,15 @@
-import { useState, type FormEvent } from 'react';
-import { formatCad, type QuoteCalculationResult } from '@cv3dp/core';
+import { useEffect, useState, type FormEvent } from 'react';
+import { AVAILABILITY_LABELS, formatCad, type QuoteCalculationResult } from '@cv3dp/core';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api } from '../api/client.ts';
+import { api, type PublicCatalogueItem } from '../api/client.ts';
+import { ColourSwatch } from '../components/ColourSwatch.tsx';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 
 interface MaterialRow {
   id: number;
   materialCode: string;
   colourName: string;
+  productId?: number;
 }
 
 export function QuoteRequestPage() {
@@ -16,13 +18,15 @@ export function QuoteRequestPage() {
   const materials = config.pricing.rules.materials;
   const initialMat = searchParams.get('material') || materials[0]?.code || 'PLA_BASIC';
   const initialColour = searchParams.get('colour') || '';
+  const initialProductId = Number(searchParams.get('productId') || '0') || undefined;
   const initialGrams = searchParams.get('grams') || '';
   const initialMins = Number(searchParams.get('minutes') || '0');
   const initialRush = searchParams.get('rush') === '1';
 
+  const [catalogue, setCatalogue] = useState<PublicCatalogueItem[]>([]);
   const [nextId, setNextId] = useState(2);
   const [matRows, setMatRows] = useState<MaterialRow[]>([
-    { id: 1, materialCode: initialMat, colourName: initialColour },
+    { id: 1, materialCode: initialMat, colourName: initialColour, productId: initialProductId },
   ]);
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -54,6 +58,15 @@ export function QuoteRequestPage() {
     estimate: QuoteCalculationResult | null;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    api
+      .getPublicCatalogue()
+      .then((res) => setCatalogue(res.items))
+      .catch(() => {
+        // Non-blocking: customer can still type any preferred colour manually.
+      });
+  }, []);
 
   const addMaterialRow = () => {
     const id = nextId;
@@ -87,7 +100,11 @@ export function QuoteRequestPage() {
         customerPhone,
         externalModelUrl,
         modelDescription,
-        materials: matRows.map((r) => ({ materialCode: r.materialCode, colourName: r.colourName })),
+        materials: matRows.map((r) => ({
+          materialCode: r.materialCode,
+          colourName: r.colourName,
+          ...(r.productId ? { productId: r.productId } : {}),
+        })),
         quantity: Math.max(1, Math.floor(Number(quantity) || 1)),
         dimensionsScale,
         intendedUse,
@@ -239,50 +256,118 @@ export function QuoteRequestPage() {
 
         <hr className="divider" />
         <h3>2. Material, Colour &amp; Print Options</h3>
-        {matRows.map((row) => (
-          <div key={row.id} className="filament-row" style={{ borderTop: 'none', paddingTop: 0 }}>
-            <div className="field">
-              <label htmlFor={`q-mat-${row.id}`}>Material</label>
-              <select
-                id={`q-mat-${row.id}`}
-                className="select"
-                value={row.materialCode}
-                onChange={(e) => updateRow(row.id, { materialCode: e.target.value })}
-              >
-                {materials.map((m) => (
-                  <option key={m.code} value={m.code}>
-                    {m.name} ({formatCad(m.ratePer100gCents)}/100g)
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor={`q-col-${row.id}`}>Preferred Colour</label>
-              <input
-                id={`q-col-${row.id}`}
-                className="input"
-                type="text"
-                placeholder="e.g. Matte Black, or Any"
-                value={row.colourName}
-                onChange={(e) => updateRow(row.id, { colourName: e.target.value })}
-              />
-            </div>
-            <div className="field">
-              <span className="field-label muted">&nbsp;</span>
-              {matRows.length > 1 ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => removeRow(row.id)}
-                >
-                  Remove
-                </button>
-              ) : (
-                <span className="xsmall soft">Primary colour</span>
+        {matRows.map((row) => {
+          const matchingColours = catalogue.filter((c) => c.materialCode === row.materialCode);
+          const selectedProduct = row.productId
+            ? matchingColours.find((c) => c.id === row.productId)
+            : undefined;
+          return (
+            <div key={row.id} className="stack-sm" style={{ paddingBottom: '12px', borderBottom: '1px solid var(--color-border)' }}>
+              <div className="filament-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                <div className="field">
+                  <label htmlFor={`q-mat-${row.id}`}>Material</label>
+                  <select
+                    id={`q-mat-${row.id}`}
+                    className="select"
+                    value={row.materialCode}
+                    onChange={(e) =>
+                      updateRow(row.id, { materialCode: e.target.value, productId: undefined })
+                    }
+                  >
+                    {materials.map((m) => (
+                      <option key={m.code} value={m.code}>
+                        {m.name} ({formatCad(m.ratePer100gCents)}/100g)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor={`q-cat-${row.id}`}>Catalogue Colour (live stock)</label>
+                  <select
+                    id={`q-cat-${row.id}`}
+                    className="select"
+                    value={row.productId ? String(row.productId) : ''}
+                    onChange={(e) => {
+                      const pid = Number(e.target.value);
+                      if (!pid) {
+                        updateRow(row.id, { productId: undefined });
+                        return;
+                      }
+                      const found = matchingColours.find((c) => c.id === pid);
+                      if (found) {
+                        updateRow(row.id, {
+                          productId: found.id,
+                          colourName: `${found.manufacturer} ${found.colourName}`,
+                        });
+                      }
+                    }}
+                  >
+                    <option value="">Other / custom colour</option>
+                    {matchingColours.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.colourName} — {AVAILABILITY_LABELS[c.availabilityStatus]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor={`q-col-${row.id}`}>Preferred Colour</label>
+                  <input
+                    id={`q-col-${row.id}`}
+                    className="input"
+                    type="text"
+                    placeholder="e.g. Matte Black, or Any"
+                    value={row.colourName}
+                    onChange={(e) => updateRow(row.id, { colourName: e.target.value, productId: undefined })}
+                  />
+                </div>
+
+                <div className="field">
+                  <span className="field-label muted">&nbsp;</span>
+                  {matRows.length > 1 ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => removeRow(row.id)}
+                    >
+                      Remove
+                    </button>
+                  ) : (
+                    <span className="xsmall soft">&nbsp;</span>
+                  )}
+                </div>
+              </div>
+
+              {selectedProduct && (
+                <div className="row xsmall" style={{ gap: '8px' }}>
+                  <ColourSwatch hex={selectedProduct.swatchHex} hexes={selectedProduct.swatchHexes} size={18} />
+                  <span
+                    className={`badge ${
+                      selectedProduct.availabilityStatus === 'in_stock'
+                        ? 'badge-ok'
+                        : selectedProduct.availabilityStatus === 'limited_stock'
+                          ? 'badge-warn'
+                          : ''
+                    }`}
+                  >
+                    {AVAILABILITY_LABELS[selectedProduct.availabilityStatus]}
+                  </span>
+                  {selectedProduct.availabilityStatus === 'special_order' ? (
+                    <span className="muted">
+                      Special-order filament typically takes {selectedProduct.turnaroundMinDays}–{selectedProduct.turnaroundMaxDays} business days and requires a {config.pricing.rules.specialOrderDepositPercent}% deposit (or procurement cost).
+                    </span>
+                  ) : (
+                    <span className="muted">
+                      Est. {selectedProduct.turnaroundMinDays}–{selectedProduct.turnaroundMaxDays} business days turnaround.
+                    </span>
+                  )}
+                </div>
               )}
             </div>
-          </div>
-        ))}
+          );
+        })}
         <div>
           <button type="button" className="btn btn-secondary btn-sm" onClick={addMaterialRow}>
             + Add Another Colour / Material

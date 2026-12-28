@@ -16,6 +16,7 @@
     "test:api": "pnpm --filter @cv3dp/api test",
     "test": "pnpm test:unit && pnpm test:api",
     "test:e2e": "node --experimental-strip-types tests/e2e/stage1.spec.ts",
+    "test:e2e:stage2": "node --experimental-strip-types tests/e2e/stage2.spec.ts",
     "db:migrate:local": "pnpm --filter @cv3dp/api db:migrate:local"
   },
   "devDependencies": {

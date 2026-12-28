@@ -711,6 +711,13 @@
   padding-bottom: var(--space-1);
 }
 
+@media (min-width: 768px) {
+  .chip-row {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+}
+
 .chip {
   min-height: 36px;
   padding: 0 var(--space-3);
@@ -1028,3 +1035,217 @@
     grid-template-columns: 0.9fr 1.1fr;
   }
 }
+
+/* ---------- Stage 2: Inventory, Swatches, Progress Bars & Drawers ---------- */
+.colour-swatch {
+  display: inline-block;
+  border-radius: 50%;
+  border: 1px solid rgba(20, 26, 33, 0.22);
+  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+[data-theme='dark'] .colour-swatch {
+  border-color: rgba(238, 242, 246, 0.28);
+}
+
+.swatch-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-3);
+}
+
+@media (min-width: 620px) {
+  .swatch-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 960px) {
+  .swatch-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.spool-progress-track {
+  position: relative;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-subtle);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+}
+
+.spool-progress-physical {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--color-accent);
+  transition: width 180ms ease;
+}
+
+.spool-progress-reserved {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--color-copper);
+}
+
+.spool-progress-track.over-reserved .spool-progress-physical {
+  background: var(--color-danger-ink);
+}
+
+.tabs-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 2px;
+}
+
+.tab-btn {
+  min-height: 44px;
+  padding: 0 11px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (min-width: 640px) {
+  .tab-btn {
+    padding: 0 var(--space-4);
+    font-size: 0.92rem;
+  }
+}
+
+.tab-btn.active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+
+.quick-pct-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.pct-btn {
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pct-btn:hover,
+.pct-btn.active {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(15, 20, 25, 0.52);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-3);
+}
+
+@media (min-width: 720px) {
+  .modal-backdrop {
+    align-items: center;
+    padding: var(--space-6);
+  }
+}
+
+.modal-sheet {
+  width: 100%;
+  max-width: 620px;
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-md);
+}
+
+.badge-danger {
+  background: var(--color-danger-bg);
+  color: var(--color-danger-ink);
+  border-color: var(--color-danger-border);
+}
+
+.range-input {
+  width: 100%;
+  accent-color: var(--color-accent);
+  min-height: 36px;
+}
+
+.bottom-sheet-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.bottom-sheet-nav a,
+.bottom-sheet-nav button {
+  min-height: 48px;
+  justify-content: flex-start;
+}
+
+.admin-bottom-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 2px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--color-ink-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.admin-bottom-btn.active {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.spool-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.spool-card.low-stock {
+  border-color: var(--color-warn-border);
+}
+
+.spool-card.over-reserved {
+  border-color: var(--color-danger-border);
+}
+

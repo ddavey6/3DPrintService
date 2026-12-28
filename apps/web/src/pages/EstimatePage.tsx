@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  AVAILABILITY_LABELS,
   calculateQuote,
   formatCad,
   formatDuration,
@@ -7,7 +8,7 @@ import {
   type QuoteCalculationResult,
 } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
-import { api } from '../api/client.ts';
+import { api, type PublicCatalogueItem } from '../api/client.ts';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 
 interface EditableFilament {
@@ -48,9 +49,17 @@ export function EstimatePage() {
   const [finishingHours, setFinishingHours] = useState('0');
   const [isRush, setIsRush] = useState(false);
   const [stockStatus, setStockStatus] = useState<'in_stock' | 'insufficient_stock' | 'special_order'>('in_stock');
+  const [catalogue, setCatalogue] = useState<PublicCatalogueItem[]>([]);
   const [serverVerified, setServerVerified] = useState<QuoteCalculationResult | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+
+  useEffect(() => {
+    api
+      .getPublicCatalogue()
+      .then((res) => setCatalogue(res.items))
+      .catch(() => {});
+  }, []);
 
   const calcInput: QuoteCalculationInput = useMemo(
     () => ({
@@ -295,12 +304,40 @@ export function EstimatePage() {
                       id={`fil-col-${fil.id}`}
                       className="input"
                       type="text"
+                      list={`fil-list-${fil.id}`}
                       placeholder="e.g. Matte Black"
                       value={fil.colourName}
-                      onChange={(e) =>
-                        updateFilament(plate.id, fil.id, { colourName: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        updateFilament(plate.id, fil.id, { colourName: val });
+                        const match = catalogue.find(
+                          (c) =>
+                            c.materialCode === fil.materialCode &&
+                            `${c.colourName}`.toLowerCase() === val.trim().toLowerCase(),
+                        );
+                        if (match) {
+                          setStockStatus(
+                            match.availabilityStatus === 'special_order'
+                              ? 'special_order'
+                              : match.availabilityStatus === 'limited_stock'
+                                ? 'insufficient_stock'
+                                : 'in_stock',
+                          );
+                        }
+                      }}
                     />
+                    <datalist id={`fil-list-${fil.id}`}>
+                      {catalogue
+                        .filter((c) => c.materialCode === fil.materialCode)
+                        .slice(0, 60)
+                        .map((c) => (
+                          <option
+                            key={c.id}
+                            value={c.colourName}
+                            label={`${c.manufacturer} · ${AVAILABILITY_LABELS[c.availabilityStatus]}`}
+                          />
+                        ))}
+                    </datalist>
                   </div>
 
                   <div className="field">

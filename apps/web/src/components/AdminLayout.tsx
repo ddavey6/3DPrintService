@@ -1,22 +1,37 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { api, type AdminUser } from '../api/client.ts';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 import { ThemeToggle } from './ThemeToggle.tsx';
 
-const ADMIN_NAV = [
-  { to: '/admin', label: 'Dashboard', shortLabel: 'Home', end: true },
-  { to: '/admin/quotes', label: 'Quotes', shortLabel: 'Quotes', end: false },
-  { to: '/admin/pricing', label: 'Pricing', shortLabel: 'Pricing', end: false },
-  { to: '/admin/printers', label: 'Printers', shortLabel: 'Printers', end: false },
-  { to: '/admin/settings', label: 'Settings', shortLabel: 'Settings', end: false },
+const ADMIN_DESKTOP_NAV = [
+  { to: '/admin', label: 'Dashboard', end: true },
+  { to: '/admin/quotes', label: 'Quotes', end: false },
+  { to: '/admin/inventory', label: 'Inventory', end: false },
+  { to: '/admin/catalogue', label: 'Catalogue', end: false },
+  { to: '/admin/pricing', label: 'Pricing', end: false },
+  { to: '/admin/printers', label: 'Printers', end: false },
+  { to: '/admin/settings', label: 'Settings', end: false },
+];
+
+const ADMIN_MOBILE_PRIMARY = [
+  { to: '/admin', label: 'Home', end: true },
+  { to: '/admin/quotes', label: 'Quotes', end: false },
+  { to: '/admin/inventory', label: 'Inventory', end: false },
+  { to: '/admin/pricing', label: 'Pricing', end: false },
 ];
 
 export function AdminLayout({ children }: { children: ReactNode }) {
   const { config } = usePublicConfig();
   const navigate = useNavigate();
+  const location = useLocation();
   const [user, setUser] = useState<AdminUser | null>(null);
   const [checking, setChecking] = useState(true);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const isMoreRouteActive = ['/admin/catalogue', '/admin/printers', '/admin/settings'].some((p) =>
+    location.pathname.startsWith(p),
+  );
 
   useEffect(() => {
     let active = true;
@@ -37,6 +52,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [navigate]);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [location.pathname]);
 
   const handleLogout = async () => {
     try {
@@ -66,7 +85,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="admin-nav-list" aria-label="Admin navigation">
-          {ADMIN_NAV.map((item) => (
+          {ADMIN_DESKTOP_NAV.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -108,17 +127,60 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       <main className="admin-content">{children}</main>
 
       <nav className="admin-bottom-nav" aria-label="Admin mobile navigation">
-        {ADMIN_NAV.map((item) => (
+        {ADMIN_MOBILE_PRIMARY.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
             end={item.end}
             className={({ isActive }) => `admin-bottom-link${isActive ? ' active' : ''}`}
           >
-            <span>{item.shortLabel}</span>
+            <span>{item.label}</span>
           </NavLink>
         ))}
+        <button
+          type="button"
+          className={`admin-bottom-btn${isMoreRouteActive || moreOpen ? ' active' : ''}`}
+          onClick={() => setMoreOpen(true)}
+          aria-expanded={moreOpen}
+        >
+          <span>More</span>
+        </button>
       </nav>
+
+      {moreOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="More admin navigation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoreOpen(false);
+          }}
+        >
+          <div className="modal-sheet stack">
+            <div className="row-between">
+              <h3>More</h3>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMoreOpen(false)}>
+                Close
+              </button>
+            </div>
+            <div className="bottom-sheet-nav">
+              <Link to="/admin/catalogue" className="btn btn-secondary">
+                Filament Catalogue
+              </Link>
+              <Link to="/admin/printers" className="btn btn-secondary">
+                Printers
+              </Link>
+              <Link to="/admin/settings" className="btn btn-secondary">
+                Business Settings
+              </Link>
+              <Link to="/" className="btn btn-ghost">
+                View Public Website
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

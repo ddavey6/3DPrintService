@@ -1,0 +1,120 @@
+import Papa from 'papaparse';
+import readXlsxFile from 'read-excel-file/browser';
+import writeXlsxFile, { type Row } from 'write-excel-file/browser';
+
+export type SpreadsheetRow = Record<string, unknown>;
+
+export const SPOOL_IMPORT_HEADERS = [
+  'spool_code',
+  'manufacturer',
+  'material_code',
+  'colour_name',
+  'swatch_hex',
+  'rfid_uid',
+  'original_weight_g',
+  'remaining_g',
+  'empty_spool_weight_g',
+  'purchase_date',
+  'purchase_cost_cad',
+  'retail_price_cad',
+  'location',
+  'ams_slot',
+  'notes',
+] as const;
+
+export const CATALOGUE_IMPORT_HEADERS = [
+  'external_id',
+  'manufacturer',
+  'material_code',
+  'material_type',
+  'product_name',
+  'colour_name',
+  'colour_code',
+  'sku',
+  'swatch_hex',
+  'nominal_weight_g',
+  'empty_spool_weight_g',
+  'retail_price_cad',
+  'format',
+  'supplier_url',
+  'characteristics',
+] as const;
+
+export async function parseSpreadsheetFile(file: File): Promise<SpreadsheetRow[]> {
+  const name = file.name.toLowerCase();
+  if (name.endsWith('.csv') || file.type === 'text/csv') {
+    const text = await file.text();
+    const parsed = Papa.parse<Record<string, unknown>>(text, {
+      header: true,
+      skipEmptyLines: true,
+      transformHeader: (h) => h.trim(),
+    });
+    if (parsed.errors.length > 0) {
+      throw new Error(parsed.errors[0]?.message || 'Unable to parse CSV file.');
+    }
+    return parsed.data;
+  }
+
+  if (name.endsWith('.xlsx')) {
+    const sheets = await readXlsxFile(file);
+    const rows = sheets[0]?.data ?? [];
+    if (rows.length < 2) return [];
+    const headers = rows[0]!.map((h) => String(h ?? '').trim());
+    const out: SpreadsheetRow[] = [];
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i]!;
+      const obj: SpreadsheetRow = {};
+      let hasValue = false;
+      for (let c = 0; c < headers.length; c++) {
+        const key = headers[c];
+        if (!key) continue;
+        const val = row[c];
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          hasValue = true;
+        }
+        obj[key] = val ?? '';
+      }
+      if (hasValue) out.push(obj);
+    }
+    return out;
+  }
+
+  throw new Error('Please choose a .csv or .xlsx spreadsheet file.');
+}
+
+function triggerDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function downloadCsv(filename: string, headers: readonly string[], rows: SpreadsheetRow[]) {
+  const csv = Papa.unparse(rows, { columns: [...headers] });
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, filename);
+}
+
+export async function downloadXlsx(
+  filename: string,
+  headers: readonly string[],
+  rows: SpreadsheetRow[],
+) {
+  const sheetData: Row[] = [
+    headers.map((h) => ({ value: h, fontWeight: 'bold' as const })),
+    ...rows.map((r) =>
+      headers.map((h) => {
+        const v = r[h];
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          return { type: Number, value: v };
+        }
+        return { type: String, value: v === null || v === undefined ? '' : String(v) };
+      }),
+    ),
+  ];
+  await writeXlsxFile(sheetData).toFile(filename);
+}
