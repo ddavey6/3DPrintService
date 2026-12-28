@@ -1108,6 +1108,18 @@ bambuAdminRoutes.patch('/printers/:id', async (c) => {
     sets.push(`operating_hours = ?${binds.length + 1}`);
     binds.push(Math.round(d.operatingHours * 100) / 100);
   }
+  if (d.purchaseCostCents !== undefined) {
+    sets.push(`purchase_cost_cents = ?${binds.length + 1}`);
+    binds.push(d.purchaseCostCents);
+  }
+  if (d.usefulHours !== undefined) {
+    sets.push(`useful_hours = ?${binds.length + 1}`);
+    binds.push(d.usefulHours);
+  }
+  if (d.residualValueCents !== undefined) {
+    sets.push(`residual_value_cents = ?${binds.length + 1}`);
+    binds.push(d.residualValueCents);
+  }
   if (sets.length === 0) return c.json({ ok: true, id });
 
   const nowIso = new Date().toISOString();

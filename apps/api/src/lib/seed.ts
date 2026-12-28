@@ -1,5 +1,6 @@
 import {
   DEFAULT_BUSINESS_SETTINGS,
+  DEFAULT_FINANCE_SETTINGS,
   DEFAULT_NOTIFICATION_SETTINGS,
   DEFAULT_NOTIFICATION_TEMPLATES,
   DEFAULT_PRICING_RULES,
@@ -120,6 +121,10 @@ export async function getBusinessSettings(db: D1Database): Promise<BusinessSetti
       ...DEFAULT_NOTIFICATION_SETTINGS,
       ...(existingNotif ?? {}),
       templates: mergedTemplates,
+    },
+    finance: {
+      ...DEFAULT_FINANCE_SETTINGS,
+      ...(parsed.finance ?? {}),
     },
   };
 }

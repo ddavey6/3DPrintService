@@ -32,6 +32,7 @@ import {
   writeAuditLog,
 } from '../lib/seed.ts';
 import { bambuAdminRoutes } from './bambu.ts';
+import { financeRoutes } from './finance.ts';
 import { inventoryRoutes } from './inventory.ts';
 import { checkDepositGateForQuote, orderRoutes } from './orders.ts';
 import { workbenchRoutes } from './workbench.ts';
@@ -236,15 +237,20 @@ adminRoutes.route('/', inventoryRoutes);
 adminRoutes.route('/', workbenchRoutes);
 adminRoutes.route('/', orderRoutes);
 adminRoutes.route('/', bambuAdminRoutes);
+adminRoutes.route('/', financeRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
   const nowIso = new Date().toISOString();
+  const monthStartStr = `${nowIso.slice(0, 7)}-01`;
+  const monthStartIso = `${monthStartStr}T00:00:00.000Z`;
   const [
     statusCounts,
     activePricing,
     printerCountRow,
     printerSummaryRes,
     unreconciledJobsRow,
+    monthlyRevenueRow,
+    monthlyExpensesRow,
     recentQuotes,
     spoolStats,
     resCountRow,
@@ -275,6 +281,20 @@ adminRoutes.get('/dashboard', async (c) => {
     c.env.DB.prepare(
       `SELECT COUNT(*) as cnt FROM print_jobs WHERE filament_reconciled = 0`,
     ).first<{ cnt: number }>(),
+    c.env.DB.prepare(
+      `SELECT COALESCE(SUM(COALESCE(approved_total_cents, estimated_total_cents, 0)), 0) as rev
+       FROM quotes
+       WHERE status = 'completed' AND COALESCE(completed_at, updated_at) >= ?1`,
+    )
+      .bind(monthStartIso)
+      .first<{ rev: number }>(),
+    c.env.DB.prepare(
+      `SELECT COALESCE(SUM(amount_cents + tax_cents), 0) as exp
+       FROM expenses
+       WHERE expense_date >= ?1`,
+    )
+      .bind(monthStartStr)
+      .first<{ exp: number }>(),
     c.env.DB.prepare(
       `SELECT q.id, q.quote_number, q.status, q.customer_name, q.model_repository,
               q.is_rush, q.estimated_total_cents, q.created_at, p.version_number as pricing_version_number
@@ -413,6 +433,9 @@ adminRoutes.get('/dashboard', async (c) => {
       totalPhysicalGrams: Math.round(spoolStats?.total_physical_g ?? 0),
       totalReservedGrams: Math.round(spoolStats?.total_reserved_g ?? 0),
       unreconciledPrintJobs: unreconciledJobsRow?.cnt ?? 0,
+      monthlyRevenueCents: Number(monthlyRevenueRow?.rev ?? 0),
+      monthlyEstimatedProfitCents:
+        Number(monthlyRevenueRow?.rev ?? 0) - Number(monthlyExpensesRow?.exp ?? 0),
     },
     countsByStatus,
     printers: (printerSummaryRes.results ?? []).map((p) => ({
