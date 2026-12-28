@@ -544,4 +544,7 @@ export const adminPrinterUpdateSchema = z.object({
   amsModel: z.string().trim().max(80).nullable().optional(),
   wattsEstimate: z.number().int().min(10).max(5000).optional(),
   operatingHours: z.number().min(0).max(100000).optional(),
+  purchaseCostCents: z.number().int().min(0).max(50_000_000).optional(),
+  usefulHours: z.number().int().min(1).max(100_000).optional(),
+  residualValueCents: z.number().int().min(0).max(50_000_000).optional(),
 });

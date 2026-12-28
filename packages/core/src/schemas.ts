@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { DEFAULT_NOTIFICATION_SETTINGS } from './defaults.ts';
+import { DEFAULT_FINANCE_SETTINGS, DEFAULT_NOTIFICATION_SETTINGS } from './defaults.ts';
 import { slicerImportRecordSchema } from './files.ts';
+import { financeSettingsSchema } from './finance.ts';
 import { ORDER_STATUSES } from './order-state.ts';
 import { PAYMENT_ENTRY_TYPES, PAYMENT_METHODS } from './payments.ts';
 
@@ -247,6 +248,7 @@ export const businessSettingsSchema = z.object({
   pickupDeadlineDays: z.number().int().min(1).max(180),
   policies: z.array(policyEntrySchema).min(1).max(20),
   notifications: notificationSettingsSchema.optional().default(DEFAULT_NOTIFICATION_SETTINGS),
+  finance: financeSettingsSchema.optional().default(DEFAULT_FINANCE_SETTINGS),
 });
 
 export const publicQuoteRequestSchema = z

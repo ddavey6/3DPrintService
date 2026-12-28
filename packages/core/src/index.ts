@@ -1,6 +1,7 @@
 export * from './bambu-sync.ts';
 export * from './defaults.ts';
 export * from './files.ts';
+export * from './finance.ts';
 export * from './inventory.ts';
 export * from './ocr-parser.ts';
 export * from './order-state.ts';

@@ -63,6 +63,17 @@ export interface NotificationSettings {
   templates: NotificationTemplate[];
 }
 
+export interface FinanceSettings {
+  electricityRateCentsPerKwh: number;
+  labourHourlyRateCents: number;
+  failedPrintContingencyPercent: number;
+  defaultFilamentReplacementCentsPerKg: number;
+  pstSmallSellerWarningCents: number;
+  pstSmallSellerThresholdCents: number;
+  gstSmallSupplierWarningCents: number;
+  gstSmallSupplierThresholdCents: number;
+}
+
 export interface BusinessSettings {
   businessName: string;
   tagline: string;
@@ -78,6 +89,8 @@ export interface BusinessSettings {
   policies: PolicyEntry[];
   /** Admin-only: notification toggles and email templates */
   notifications?: NotificationSettings;
+  /** Admin-only: operating costs, labour, failure contingency, and tax thresholds */
+  finance?: FinanceSettings;
 }
 
 export interface PublicBusinessSettings {
@@ -366,6 +379,17 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
   templates: DEFAULT_NOTIFICATION_TEMPLATES,
 };
 
+export const DEFAULT_FINANCE_SETTINGS: FinanceSettings = {
+  electricityRateCentsPerKwh: 15,
+  labourHourlyRateCents: 3000,
+  failedPrintContingencyPercent: 15,
+  defaultFilamentReplacementCentsPerKg: 2599,
+  pstSmallSellerWarningCents: 800000,
+  pstSmallSellerThresholdCents: 1000000,
+  gstSmallSupplierWarningCents: 2500000,
+  gstSmallSupplierThresholdCents: 3000000,
+};
+
 export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   businessName: 'Comox Valley 3D Printing',
   tagline: 'Precision custom 3D printing right here in Courtenay, BC — honest pricing, dual-nozzle quality, local pickup.',
@@ -379,6 +403,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   pickupDeadlineDays: 14,
   policies: DEFAULT_POLICIES,
   notifications: DEFAULT_NOTIFICATION_SETTINGS,
+  finance: DEFAULT_FINANCE_SETTINGS,
 };
 
 export const DEFAULT_PRINTERS: PrinterSeed[] = [
