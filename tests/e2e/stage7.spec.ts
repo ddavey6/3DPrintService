@@ -217,6 +217,9 @@ async function run() {
     await page.click('#wb-recalc-btn');
     await page.waitForSelector('#wb-stock-checks', { timeout: 10000 });
     await page.waitForSelector('#wb-grand-total', { timeout: 10000 });
+    if (await page.locator('#wb-confirm-import').isVisible()) {
+      await page.check('#wb-confirm-import');
+    }
     await page.click('#wb-approve-btn');
     await page.waitForFunction(
       () => document.body.innerText.includes('Quote approved') || document.body.innerText.includes('Awaiting Acceptance'),

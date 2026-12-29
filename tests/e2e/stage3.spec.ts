@@ -232,6 +232,9 @@ async function run() {
     await page.click('#wb-recalc-btn');
     await page.waitForSelector('#wb-grand-total');
     await page.fill('#wb-public-note', 'Sliced in Bambu Studio on X2D.');
+    if (await page.locator('#wb-confirm-import').isVisible()) {
+      await page.check('#wb-confirm-import');
+    }
     await page.click('#wb-approve-btn');
     await page.waitForSelector('#wb-message');
     await assertNoHorizontalOverflow(page, 'desktop /admin/quotes workbench');
@@ -272,6 +275,9 @@ async function run() {
     await mPage.click('#admin-login-btn');
     await mPage.waitForURL(`${BASE_URL}/admin`);
     await mPage.goto(`${BASE_URL}/admin/quotes`, { waitUntil: 'networkidle' });
+    await mPage.waitForSelector('.quote-card');
+    await assertNoHorizontalOverflow(mPage, 'mobile /admin/quotes list');
+    await mPage.locator('.quote-card').first().click();
     await mPage.waitForSelector('#wb-recalc-btn');
     await assertNoHorizontalOverflow(mPage, 'mobile /admin/quotes workbench');
     await mPage.screenshot({ path: join(SCREENSHOT_DIR, 'mobile-workbench.png'), fullPage: true });

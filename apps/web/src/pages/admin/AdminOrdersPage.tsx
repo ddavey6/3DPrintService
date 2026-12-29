@@ -424,8 +424,9 @@ export function AdminOrdersPage() {
                 data-order-number={o.quoteNumber}
                 className={`quote-card${detail?.order.id === o.id ? ' selected' : ''}`}
                 onClick={() => {
-                  loadedOrderIdRef.current = o.id;
                   setMobilePane('detail');
+                  if (detail?.order.id === o.id || loadedOrderIdRef.current === o.id) return;
+                  loadedOrderIdRef.current = o.id;
                   setSearchParams({ selected: String(o.id) });
                   void loadDetail(o.id);
                 }}

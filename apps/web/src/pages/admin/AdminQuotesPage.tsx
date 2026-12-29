@@ -220,6 +220,7 @@ export function AdminQuotesPage() {
                 className={`quote-card${detail?.quote.id === q.id ? ' selected' : ''}`}
                 onClick={() => {
                   setMobilePane('detail');
+                  if (detail?.quote.id === q.id || loadedQuoteIdRef.current === q.id) return;
                   setSearchParams({ selected: String(q.id) });
                   void loadDetail(q.id);
                 }}
