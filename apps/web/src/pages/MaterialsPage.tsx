@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AVAILABILITY_LABELS, formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
 import { api, type PublicCatalogueItem } from '../api/client.ts';
@@ -26,7 +26,8 @@ export function MaterialsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [materialFilter, setMaterialFilter] = useState('');
-  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'in_stock' | 'special_order'>('all');
+  const [availabilityFilter, setAvailabilityFilter] = useState<'in_stock' | 'limited_stock' | 'special_order' | 'all'>('all');
+  const defaultFilterAppliedRef = useRef(false);
   const [search, setSearch] = useState('');
   const [showLimit, setShowLimit] = useState(36);
 
@@ -37,6 +38,18 @@ export function MaterialsPage() {
       .then((res) => {
         setItems(res.items);
         setError(null);
+        if (!defaultFilterAppliedRef.current) {
+          const strictInStock = res.items.filter((i) => i.availabilityStatus === 'in_stock').length;
+          const limitedCount = res.items.filter((i) => i.availabilityStatus === 'limited_stock').length;
+          if (strictInStock > 0) {
+            setAvailabilityFilter('in_stock');
+          } else if (limitedCount > 0) {
+            setAvailabilityFilter('limited_stock');
+          } else {
+            setAvailabilityFilter('all');
+          }
+          defaultFilterAppliedRef.current = true;
+        }
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load colour availability.'))
       .finally(() => setLoading(false));
@@ -50,14 +63,7 @@ export function MaterialsPage() {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
       if (materialFilter && item.materialCode !== materialFilter) return false;
-      if (
-        availabilityFilter === 'in_stock' &&
-        item.availabilityStatus !== 'in_stock' &&
-        item.availabilityStatus !== 'limited_stock'
-      ) {
-        return false;
-      }
-      if (availabilityFilter === 'special_order' && item.availabilityStatus !== 'special_order') {
+      if (availabilityFilter !== 'all' && item.availabilityStatus !== availabilityFilter) {
         return false;
       }
       if (q) {
@@ -101,12 +107,12 @@ export function MaterialsPage() {
           </span>
         </div>
 
-        <div className="row">
+        <div className="row" style={{ flexWrap: 'wrap', gap: '8px' }}>
           <input
             id="materials-search"
             className="input"
             type="search"
-            placeholder="Search colour, brand, or finish..."
+            placeholder="Search colour, code, brand, or finish..."
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -114,14 +120,7 @@ export function MaterialsPage() {
             }}
             style={{ flex: 1, minWidth: '210px' }}
           />
-          <div className="row" style={{ gap: '6px' }}>
-            <button
-              type="button"
-              className={`chip${availabilityFilter === 'all' ? ' active' : ''}`}
-              onClick={() => setAvailabilityFilter('all')}
-            >
-              All
-            </button>
+          <div className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
             <button
               type="button"
               className={`chip${availabilityFilter === 'in_stock' ? ' active' : ''}`}
@@ -131,10 +130,24 @@ export function MaterialsPage() {
             </button>
             <button
               type="button"
+              className={`chip${availabilityFilter === 'limited_stock' ? ' active' : ''}`}
+              onClick={() => setAvailabilityFilter('limited_stock')}
+            >
+              Limited Stock
+            </button>
+            <button
+              type="button"
               className={`chip${availabilityFilter === 'special_order' ? ' active' : ''}`}
               onClick={() => setAvailabilityFilter('special_order')}
             >
               Special Order
+            </button>
+            <button
+              type="button"
+              className={`chip${availabilityFilter === 'all' ? ' active' : ''}`}
+              onClick={() => setAvailabilityFilter('all')}
+            >
+              All Catalogue
             </button>
           </div>
         </div>
@@ -164,6 +177,12 @@ export function MaterialsPage() {
             </button>
           ))}
         </div>
+
+        {!loading && !error && inStockCount === 0 && items.length > 0 && (
+          <div className="callout callout-info small">
+            Showing full catalogue — all colours are currently available by special order ({pricing.rules.specialOrderMinDays}–{pricing.rules.specialOrderMaxDays} business days est.).
+          </div>
+        )}
 
         {loading && <p className="muted small">Loading live filament availability...</p>}
         {error && (
@@ -204,7 +223,10 @@ export function MaterialsPage() {
                         <div style={{ minWidth: 0 }}>
                           <h3 style={{ fontSize: '1rem' }}>{item.colourName}</h3>
                           <div className="xsmall muted">
-                            {item.manufacturer} · {item.materialName}
+                            {item.manufacturer} · {item.productName || item.materialName}
+                            {item.colourCode ? (
+                              <span className="mono soft"> · #{item.colourCode}</span>
+                            ) : null}
                           </div>
                         </div>
                       </div>

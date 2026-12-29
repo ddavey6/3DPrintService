@@ -174,6 +174,9 @@ export function QuoteRequestPage() {
   const [knownMinutes, setKnownMinutes] = useState(
     initialMins > 0 ? String(initialMins % 60) : '',
   );
+  const [optionalOpen, setOptionalOpen] = useState(() =>
+    Boolean(initialTransfer || searchParams.get('grams') || searchParams.get('minutes')),
+  );
   const [ipRightsConfirmed, setIpRightsConfirmed] = useState(false);
   const [policyAccepted, setPolicyAccepted] = useState(false);
 
@@ -941,6 +944,54 @@ export function QuoteRequestPage() {
                     )}
                   </div>
                 )}
+
+                {(() => {
+                  const inStockSwatches = matchingColours
+                    .filter((c) => c.availabilityStatus === 'in_stock' || c.availabilityStatus === 'limited_stock')
+                    .slice(0, 12);
+                  if (inStockSwatches.length === 0) return null;
+                  return (
+                    <div className="stack-sm" style={{ gap: '6px' }}>
+                      <span className="xsmall muted" style={{ fontWeight: 600 }}>
+                        Quick pick stocked colours:
+                      </span>
+                      <div className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                        {inStockSwatches.map((sw) => {
+                          const isSelected = row.productId === sw.id;
+                          return (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              className={`chip${isSelected ? ' active' : ''}`}
+                              style={{ gap: '6px', padding: '4px 10px' }}
+                              onClick={() =>
+                                updateRow(row.id, {
+                                  productId: sw.id,
+                                  colourName: `${sw.manufacturer} ${sw.colourName}`,
+                                })
+                              }
+                            >
+                              <ColourSwatch hex={sw.swatchHex} hexes={sw.swatchHexes} size={14} />
+                              <span>{sw.colourName}</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          className={`chip${!row.productId && row.colourName === 'Not sure — please recommend' ? ' active' : ''}`}
+                          onClick={() =>
+                            updateRow(row.id, {
+                              productId: undefined,
+                              colourName: 'Not sure — please recommend',
+                            })
+                          }
+                        >
+                          Not sure — recommend
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -950,7 +1001,7 @@ export function QuoteRequestPage() {
             </button>
           </div>
 
-          <div className="grid-3">
+          <div className="grid-2">
             <div className="field">
               <label htmlFor="quote-qty">Quantity</label>
               <input
@@ -961,17 +1012,6 @@ export function QuoteRequestPage() {
                 max="500"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="quote-dims">Size / Scale (optional)</label>
-              <input
-                id="quote-dims"
-                className="input"
-                type="text"
-                placeholder="e.g. 100% or 120mm"
-                value={dimensionsScale}
-                onChange={(e) => setDimensionsScale(e.target.value)}
               />
             </div>
             <div className="field">
@@ -994,89 +1034,113 @@ export function QuoteRequestPage() {
             </div>
           </div>
 
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="quote-use">Intended Use (optional)</label>
-              <input
-                id="quote-use"
-                className="input"
-                type="text"
-                placeholder="e.g. Indoor shelf hook, outdoor mount"
-                value={intendedUse}
-                onChange={(e) => setIntendedUse(e.target.value)}
-              />
-            </div>
-            <label className="checkbox-row" style={{ alignSelf: 'end' }}>
-              <input
-                id="quote-rush"
-                type="checkbox"
-                checked={isRush}
-                onChange={(e) => setIsRush(e.target.checked)}
-              />
-              <span>
-                Rush order (+{config.pricing.rules.rushSurchargePercent}% surcharge)
-              </span>
-            </label>
-          </div>
-
-          <div className="panel-subtle stack-sm">
-            <div className="small" style={{ fontWeight: 600 }}>
-              Optional: Known Slicer Values (for a preliminary estimate)
-            </div>
-            <div className="grid-3">
-              <div className="field">
-                <label htmlFor="quote-grams">Grams</label>
-                <input
-                  id="quote-grams"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Optional (g)"
-                  value={knownGrams}
-                  onChange={(e) => setKnownGrams(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="quote-hours">Print Hours</label>
-                <input
-                  id="quote-hours"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="0"
-                  value={knownHours}
-                  onChange={(e) => setKnownHours(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="quote-minutes">Print Minutes</label>
-                <input
-                  id="quote-minutes"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  max="59"
-                  step="1"
-                  placeholder="0"
-                  value={knownMinutes}
-                  onChange={(e) => setKnownMinutes(e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor="quote-notes">Additional Notes (optional)</label>
-            <textarea
-              id="quote-notes"
-              className="textarea"
-              placeholder="Deadlines, matching tolerances, colour alternatives, or special instructions."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+          <label className="checkbox-row">
+            <input
+              id="quote-rush"
+              type="checkbox"
+              checked={isRush}
+              onChange={(e) => setIsRush(e.target.checked)}
             />
-          </div>
+            <span>
+              Rush order (+{config.pricing.rules.rushSurchargePercent}% surcharge)
+            </span>
+          </label>
+
+          <details
+            id="quote-optional-details"
+            className="panel-subtle stack-sm"
+            open={optionalOpen}
+            onToggle={(e) => setOptionalOpen(e.currentTarget.open)}
+          >
+            <summary className="small" style={{ fontWeight: 600, cursor: 'pointer' }}>
+              Optional project details &amp; known slicer stats
+            </summary>
+            <div className="stack" style={{ marginTop: '12px' }}>
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="quote-dims">Size / Scale (optional)</label>
+                  <input
+                    id="quote-dims"
+                    className="input"
+                    type="text"
+                    placeholder="e.g. 100% or 120mm"
+                    value={dimensionsScale}
+                    onChange={(e) => setDimensionsScale(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="quote-use">Intended Use (optional)</label>
+                  <input
+                    id="quote-use"
+                    className="input"
+                    type="text"
+                    placeholder="e.g. Indoor shelf hook, outdoor mount"
+                    value={intendedUse}
+                    onChange={(e) => setIntendedUse(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="stack-sm">
+                <div className="xsmall muted" style={{ fontWeight: 600 }}>
+                  Known Slicer Values (for a preliminary estimate)
+                </div>
+                <div className="grid-3">
+                  <div className="field">
+                    <label htmlFor="quote-grams">Grams</label>
+                    <input
+                      id="quote-grams"
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Optional (g)"
+                      value={knownGrams}
+                      onChange={(e) => setKnownGrams(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="quote-hours">Print Hours</label>
+                    <input
+                      id="quote-hours"
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="0"
+                      value={knownHours}
+                      onChange={(e) => setKnownHours(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="quote-minutes">Print Minutes</label>
+                    <input
+                      id="quote-minutes"
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      max="59"
+                      step="1"
+                      placeholder="0"
+                      value={knownMinutes}
+                      onChange={(e) => setKnownMinutes(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="quote-notes">Additional Notes (optional)</label>
+                <textarea
+                  id="quote-notes"
+                  className="textarea"
+                  placeholder="Deadlines, matching tolerances, colour alternatives, or special instructions."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div className="panel panel-lg stack">

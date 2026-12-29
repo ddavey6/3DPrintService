@@ -188,9 +188,13 @@ export function AdminOrdersPage() {
 
   const loadedOrderIdRef = useRef<number | null>(null);
   const selectedOrderParam = Number(searchParams.get('selected') || '0');
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>(() =>
+    selectedOrderParam > 0 ? 'detail' : 'list',
+  );
 
   useEffect(() => {
     if (Number.isInteger(selectedOrderParam) && selectedOrderParam > 0) {
+      setMobilePane('detail');
       if (loadedOrderIdRef.current !== selectedOrderParam) {
         loadedOrderIdRef.current = selectedOrderParam;
         void loadDetail(selectedOrderParam);
@@ -406,8 +410,8 @@ export function AdminOrdersPage() {
 
       {error && <div className="callout callout-danger small">{error}</div>}
 
-      <div className="admin-quotes-grid">
-        <div className="stack-sm">
+      <div className={`admin-quotes-grid ${mobilePane === 'detail' ? 'mobile-pane-detail' : 'mobile-pane-list'}`}>
+        <div className="stack-sm admin-list-pane">
           {loading ? (
             <p className="small muted">Loading orders...</p>
           ) : !ordersData || ordersData.orders.length === 0 ? (
@@ -420,6 +424,8 @@ export function AdminOrdersPage() {
                 data-order-number={o.quoteNumber}
                 className={`quote-card${detail?.order.id === o.id ? ' selected' : ''}`}
                 onClick={() => {
+                  loadedOrderIdRef.current = o.id;
+                  setMobilePane('detail');
                   setSearchParams({ selected: String(o.id) });
                   void loadDetail(o.id);
                 }}
@@ -452,7 +458,14 @@ export function AdminOrdersPage() {
           )}
         </div>
 
-        <div>
+        <div className="admin-detail-pane">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm mobile-back-btn"
+            onClick={() => setMobilePane('list')}
+          >
+            ← Back to Orders
+          </button>
           {!detail ? (
             <div className="panel small muted">Select an order to record payments, manage production, or release pickup instructions.</div>
           ) : (
@@ -841,11 +854,6 @@ export function AdminOrdersPage() {
                       Start Printing
                     </button>
                   )}
-                  {canMove('print_failed') && (
-                    <button id="order-action-fail-print" type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleTransition('print_failed')}>
-                      Mark Print Failed
-                    </button>
-                  )}
                   {canMove('reprinting') && (
                     <button id="order-action-reprint" type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void handleTransition('reprinting')}>
                       Start Reprint
@@ -871,17 +879,30 @@ export function AdminOrdersPage() {
                       Complete Order
                     </button>
                   )}
-                  {canMove('uncollected') && (
-                    <button id="order-action-uncollected" type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleTransition('uncollected')}>
-                      Mark Uncollected
-                    </button>
-                  )}
-                  {canMove('cancelled') && (
-                    <button id="order-action-cancel" type="button" className="btn btn-danger-outline btn-sm" disabled={busy} onClick={() => void handleTransition('cancelled')}>
-                      Cancel Order
-                    </button>
-                  )}
                 </div>
+
+                {(canMove('print_failed') || canMove('uncollected') || canMove('cancelled')) && (
+                  <details className="order-exceptions">
+                    <summary>Exception actions (fail print / uncollected / cancel)</summary>
+                    <div className="row" style={{ gap: '8px', flexWrap: 'wrap', marginTop: '8px' }}>
+                      {canMove('print_failed') && (
+                        <button id="order-action-fail-print" type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleTransition('print_failed')}>
+                          Mark Print Failed
+                        </button>
+                      )}
+                      {canMove('uncollected') && (
+                        <button id="order-action-uncollected" type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void handleTransition('uncollected')}>
+                          Mark Uncollected
+                        </button>
+                      )}
+                      {canMove('cancelled') && (
+                        <button id="order-action-cancel" type="button" className="btn btn-danger-outline btn-sm" disabled={busy} onClick={() => void handleTransition('cancelled')}>
+                          Cancel Order
+                        </button>
+                      )}
+                    </div>
+                  </details>
+                )}
 
                 {detail.order.status === 'ready_for_pickup' || detail.order.status === 'pickup_scheduled' || detail.order.status === 'uncollected' ? (
                   <p className="xsmall muted">

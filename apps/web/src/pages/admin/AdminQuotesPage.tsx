@@ -47,6 +47,9 @@ export function AdminQuotesPage() {
   const [error, setError] = useState<string | null>(null);
 
   const selectedIdParam = Number(searchParams.get('selected') || '0');
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>(() =>
+    selectedIdParam > 0 ? 'detail' : 'list',
+  );
   const [detail, setDetail] = useState<AdminQuoteDetail | null>(null);
   const [draftStatus, setDraftStatus] = useState<OrderStatus>('quote_requested');
   const [draftNotes, setDraftNotes] = useState('');
@@ -106,6 +109,7 @@ export function AdminQuotesPage() {
 
   useEffect(() => {
     if (selectedIdParam > 0) {
+      setMobilePane('detail');
       if (loadedQuoteIdRef.current !== selectedIdParam) {
         void loadDetail(selectedIdParam);
       }
@@ -202,8 +206,8 @@ export function AdminQuotesPage() {
 
       {error && <div className="callout callout-danger small">{error}</div>}
 
-      <div className="admin-quotes-grid">
-        <div className="stack-sm">
+      <div className={`admin-quotes-grid ${mobilePane === 'detail' ? 'mobile-pane-detail' : 'mobile-pane-list'}`}>
+        <div className="stack-sm admin-list-pane">
           {loading ? (
             <p className="small muted">Loading quotes...</p>
           ) : quotes.length === 0 ? (
@@ -215,6 +219,7 @@ export function AdminQuotesPage() {
                 type="button"
                 className={`quote-card${detail?.quote.id === q.id ? ' selected' : ''}`}
                 onClick={() => {
+                  setMobilePane('detail');
                   setSearchParams({ selected: String(q.id) });
                   void loadDetail(q.id);
                 }}
@@ -242,7 +247,14 @@ export function AdminQuotesPage() {
           )}
         </div>
 
-        <div>
+        <div className="admin-detail-pane">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm mobile-back-btn"
+            onClick={() => setMobilePane('list')}
+          >
+            ← Back to Quotes
+          </button>
           {!detail ? (
             <div className="panel small muted">Select a quote to inspect details.</div>
           ) : (

@@ -67,10 +67,16 @@ export function AdminPricingPage() {
         </div>
       </div>
 
+      <nav className="section-jump-pills" aria-label="Pricing sections">
+        <a href="#pricing-core" className="chip">Core Rates</a>
+        <a href="#pricing-deposits" className="chip">Deposits &amp; Taxes</a>
+        <a href="#pricing-materials" className="chip">Material Rates</a>
+      </nav>
+
       {message && <div id="pricing-save-msg" className="callout callout-ok small">{message}</div>}
       {error && <div className="callout callout-danger small">{error}</div>}
 
-      <div className="panel stack">
+      <div id="pricing-core" className="panel stack">
         <h2>Core Rates &amp; Surcharges (CAD)</h2>
         <div className="grid-3">
           <div className="field">
@@ -148,7 +154,7 @@ export function AdminPricingPage() {
         </div>
       </div>
 
-      <div className="panel stack">
+      <div id="pricing-deposits" className="panel stack">
         <h2>Deposit &amp; BC Tax Settings</h2>
         <div className="grid-4">
           <div className="field">
@@ -221,7 +227,7 @@ export function AdminPricingPage() {
         </div>
       </div>
 
-      <div className="panel stack">
+      <div id="pricing-materials" className="panel stack">
         <h2>Material Selling Rates (per 100g)</h2>
         {rules.materials.map((m, idx) => (
           <div key={m.code} className="pricing-table-row">

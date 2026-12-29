@@ -1547,6 +1547,25 @@ export function QuoteWorkbench({
           )}
         </div>
       </div>
+
+      <div className="wb-sticky-actions" role="region" aria-label="Quick quote actions">
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => void handleRecalculate()}
+          disabled={recalculating}
+        >
+          {recalculating ? 'Calculating...' : 'Recalculate'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={() => void handleApprove()}
+          disabled={approving || (Boolean(importReview) && !importConfirmed)}
+        >
+          {approving ? 'Approving...' : 'Approve'}
+        </button>
+      </div>
     </div>
   );
 }

@@ -51,7 +51,7 @@ export function AdminDashboardPage() {
       </div>
 
       <div className="grid-4">
-        <div className="panel kpi-card card-hover">
+        <Link to="/admin/quotes" className="panel kpi-card card-hover" style={{ textDecoration: 'none', color: 'inherit' }}>
           <div className="kpi-head">
             <span className="xsmall muted" style={{ fontWeight: 600 }}>New Requests</span>
             <span className="kpi-icon kpi-icon-teal"><IconQuotes size={17} /></span>
@@ -60,8 +60,8 @@ export function AdminDashboardPage() {
           <div className="xsmall soft">
             {data.counts.awaitingDeposit} awaiting deposit
           </div>
-        </div>
-        <div className="panel kpi-card card-hover">
+        </Link>
+        <Link to="/admin/orders" className="panel kpi-card card-hover" style={{ textDecoration: 'none', color: 'inherit' }}>
           <div className="kpi-head">
             <span className="xsmall muted" style={{ fontWeight: 600 }}>Active Orders</span>
             <span className="kpi-icon kpi-icon-sky"><IconLayers size={17} /></span>
@@ -70,8 +70,8 @@ export function AdminDashboardPage() {
           <div className="xsmall soft">
             {data.counts.readyForPickup} ready · {data.counts.overduePickup} overdue
           </div>
-        </div>
-        <div className="panel kpi-card card-hover">
+        </Link>
+        <Link to="/admin/reports" className="panel kpi-card card-hover" style={{ textDecoration: 'none', color: 'inherit' }}>
           <div className="kpi-head">
             <span className="xsmall muted" style={{ fontWeight: 600 }}>Net Collected</span>
             <span className="kpi-icon kpi-icon-emerald"><IconSpool size={17} /></span>
@@ -82,8 +82,8 @@ export function AdminDashboardPage() {
           <div className="xsmall soft mono">
             {formatCad(data.counts.outstandingBalanceCents)} balance due
           </div>
-        </div>
-        <div className="panel kpi-card card-hover">
+        </Link>
+        <Link to="/admin/inventory?lowStock=1" className="panel kpi-card card-hover" style={{ textDecoration: 'none', color: 'inherit' }}>
           <div className="kpi-head">
             <span className="xsmall muted" style={{ fontWeight: 600 }}>Low-Stock Alerts</span>
             <span className="kpi-icon kpi-icon-coral"><IconAlert size={17} /></span>
@@ -94,7 +94,27 @@ export function AdminDashboardPage() {
           <div className="xsmall soft mono">
             {data.counts.activeSpoolCount} spools · {data.counts.totalPhysicalGrams} g
           </div>
+        </Link>
+      </div>
+
+      <div className="panel-subtle row-between" style={{ flexWrap: 'wrap', gap: '12px', padding: '12px 16px' }}>
+        <div className="row" style={{ gap: '18px', flexWrap: 'wrap' }}>
+          <div className="xsmall">
+            <span className="soft">Month revenue: </span>
+            <strong className="mono">{formatCad(data.counts.monthlyRevenueCents ?? 0)}</strong>
+          </div>
+          <div className="xsmall">
+            <span className="soft">Net collected: </span>
+            <strong className="mono">{formatCad(data.counts.netCollectedCents)}</strong>
+          </div>
+          <div className="xsmall">
+            <span className="soft">Outstanding balance: </span>
+            <strong className="mono">{formatCad(data.counts.outstandingBalanceCents)}</strong>
+          </div>
         </div>
+        <Link to="/admin/reports" className="xsmall" style={{ fontWeight: 700 }}>
+          Reports &amp; Profit →
+        </Link>
       </div>
 
       {data.lowStockSpools.length > 0 && (

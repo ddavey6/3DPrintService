@@ -12,6 +12,8 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    // vendor-three (~615 kB) is lazy-loaded strictly for interactive 3D previews; initial index chunk is ~109 kB.
+    chunkSizeWarningLimit: 650,
     rolldownOptions: {
       output: {
         codeSplitting: {

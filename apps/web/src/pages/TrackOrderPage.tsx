@@ -192,6 +192,56 @@ export function TrackOrderPage() {
 
           <p className="muted">{data.customerStatus.description}</p>
 
+          <div
+            id="track-next-step"
+            className={`callout small ${
+              data.status === 'ready_for_pickup' || data.status === 'pickup_scheduled' || data.status === 'completed'
+                ? 'callout-ok'
+                : data.status === 'quote_sent' ||
+                    data.status === 'awaiting_customer_acceptance' ||
+                    data.status === 'awaiting_deposit'
+                  ? 'callout-warn'
+                  : 'callout-info'
+            }`}
+          >
+            <strong>Your Next Step:</strong>{' '}
+            {(() => {
+              switch (data.status) {
+                case 'quote_requested':
+                case 'awaiting_review':
+                case 'awaiting_slicing':
+                case 'quote_prepared':
+                  return 'No action needed right now — we will slice your model in Bambu Studio and update this page with your confirmed quote.';
+                case 'quote_sent':
+                case 'awaiting_customer_acceptance':
+                  return 'Scroll down to review your confirmed CAD quote and accept it to unlock Interac e-Transfer deposit instructions.';
+                case 'awaiting_deposit':
+                  return 'Send your Interac e-Transfer deposit using the reference code below. Printing begins once we confirm receipt.';
+                case 'awaiting_filament_purchase':
+                case 'filament_ordered':
+                case 'awaiting_filament_delivery':
+                  return 'We are sourcing your special-order filament. Check back here for arrival updates.';
+                case 'deposit_received':
+                case 'ready_to_print':
+                case 'printing':
+                case 'reprinting':
+                case 'print_failed':
+                case 'quality_inspection':
+                  return 'No action needed — your print is queued, printing, or being inspected in Courtenay.';
+                case 'ready_for_pickup':
+                case 'pickup_scheduled':
+                  return 'Your print is ready! Review the pickup address below and request a pickup window.';
+                case 'completed':
+                  return 'All done — thanks for supporting a local Comox Valley studio!';
+                case 'cancelled':
+                case 'refunded':
+                  return 'This request is closed. Reach out anytime if you want to start a new quote.';
+                default:
+                  return 'Bookmark this page to check updates anytime — no account required.';
+              }
+            })()}
+          </div>
+
           {activeIdx >= 0 && (
             <div className="tracker-steps" aria-label="Order progress steps">
               {STAGE_STEPS.map((step, idx) => {
