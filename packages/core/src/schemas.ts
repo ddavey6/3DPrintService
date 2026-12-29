@@ -127,6 +127,7 @@ export const filamentBreakdownSchema = z.object({
 export const quoteFilamentItemSchema = z.object({
   materialCode: z.string().min(1).max(40),
   colourName: z.string().max(80).optional(),
+  productId: z.number().int().positive().nullable().optional(),
   totalGrams: z.number().min(0).max(50000).optional(),
   breakdown: filamentBreakdownSchema.optional(),
 });
@@ -276,6 +277,7 @@ export const publicQuoteRequestSchema = z
     isRush: z.boolean().default(false),
     knownGrams: z.number().min(0).max(50000).optional(),
     knownPrintMinutes: z.number().min(0).max(100000).optional(),
+    estimateInput: quoteCalculationInputSchema.optional(),
     ipRightsConfirmed: z.literal(true, {
       errorMap: () => ({ message: 'Please confirm you have permission to print this model.' }),
     }),

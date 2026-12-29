@@ -39,6 +39,7 @@ import {
 import { notifyAdminEvent, notifyCustomerOrderEvent } from '../lib/notifications.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
 import { ensureSeeded, getActivePricingVersion, getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
+import { computeInventoryAndPrinterChecks, resolveEffectiveStockStatus } from '../lib/stock-matching.ts';
 import { resolveFileStorage } from '../lib/storage.ts';
 import { verifyTurnstileToken } from '../lib/turnstile.ts';
 import { loadOrderPayments } from './orders.ts';
@@ -110,7 +111,10 @@ publicRoutes.get('/config', async (c) => {
 
   const turnstileSiteKey = c.env.TURNSTILE_SITE_KEY?.trim() ?? '';
   const turnstileBypass =
-    c.env.ENVIRONMENT === 'local' && c.env.TURNSTILE_BYPASS_LOCAL === 'true';
+    (c.env.ENVIRONMENT === 'local' && c.env.TURNSTILE_BYPASS_LOCAL === 'true') ||
+    (c.env.ENVIRONMENT === 'staging' &&
+      Boolean(c.env.SITE_ACCESS_PASSWORD?.trim()) &&
+      !c.env.TURNSTILE_SECRET_KEY?.trim());
 
   const storage = resolveFileStorage(c.env);
   c.header('Cache-Control', 'public, max-age=30');
@@ -277,15 +281,56 @@ publicRoutes.post('/estimate', async (c) => {
   }
 
   const activePricing = await getActivePricingVersion(c.env.DB);
+  const filamentProductIds = parsed.data.plates.flatMap((p) =>
+    p.filaments.map((f) => (typeof f.productId === 'number' && f.productId > 0 ? f.productId : null)),
+  );
+  const hasSpecificColourOrVariant = parsed.data.plates.some((p) =>
+    p.filaments.some((f) => Boolean(f.productId) || Boolean(f.colourName?.trim())),
+  );
+
+  let effectiveStockStatus = parsed.data.stockStatus;
+  let overallStockStatus: 'in_stock' | 'insufficient_stock' | 'special_order' = parsed.data.stockStatus;
+  let inventoryChecks: Awaited<ReturnType<typeof computeInventoryAndPrinterChecks>>['inventoryChecks'] = [];
+  if (hasSpecificColourOrVariant) {
+    const checks = await computeInventoryAndPrinterChecks(
+      c.env.DB,
+      parsed.data,
+      activePricing.rules,
+      filamentProductIds,
+    );
+    inventoryChecks = checks.inventoryChecks;
+    overallStockStatus = checks.overallStockStatus;
+    effectiveStockStatus = resolveEffectiveStockStatus(
+      parsed.data.stockStatus,
+      checks.overallStockStatus,
+      parsed.data.specialOrders,
+    );
+  }
+
   // Public endpoint always produces non-binding instant_estimate regardless of client claim.
   const estimate = calculateQuote(
-    { ...parsed.data, classification: 'instant_estimate' },
+    { ...parsed.data, stockStatus: effectiveStockStatus, classification: 'instant_estimate' },
     activePricing.rules,
   );
 
   return c.json({
     pricingVersionNumber: activePricing.versionNumber,
     estimate,
+    overallStockStatus,
+    inventoryChecks: inventoryChecks.map((ck) => ({
+      plateIndex: ck.plateIndex,
+      plateName: ck.plateName,
+      materialCode: ck.materialCode,
+      colourName: ck.colourName,
+      matchedProductId: ck.matchedProductId,
+      matchedProductName: ck.matchedProductName,
+      estimatedGrams: ck.estimatedGrams,
+      requiredGrams: ck.requiredGrams,
+      aggregatedRequiredGrams: ck.aggregatedRequiredGrams,
+      shortfallGrams: ck.shortfallGrams,
+      status: ck.status,
+      requiresVariantSelection: ck.requiresVariantSelection,
+    })),
   });
 });
 
@@ -335,35 +380,93 @@ publicRoutes.post('/quotes', async (c) => {
 
   const activePricing = await getActivePricingVersion(c.env.DB);
   let estimate: QuoteCalculationResult | null = null;
-  if (
+  let reviewedInputJson: string | null = null;
+  let storedKnownGrams: number | null = data.knownGrams ?? null;
+  let storedKnownMinutes: number | null =
+    data.knownPrintMinutes !== undefined ? Math.round(data.knownPrintMinutes) : null;
+
+  if (data.estimateInput) {
+    const filamentProductIds = data.estimateInput.plates.flatMap((p) =>
+      p.filaments.map((f) => (typeof f.productId === 'number' && f.productId > 0 ? f.productId : null)),
+    );
+    const { overallStockStatus } = await computeInventoryAndPrinterChecks(
+      c.env.DB,
+      data.estimateInput,
+      activePricing.rules,
+      filamentProductIds,
+    );
+    const effectiveStockStatus = resolveEffectiveStockStatus(
+      data.estimateInput.stockStatus,
+      overallStockStatus,
+      data.estimateInput.specialOrders,
+    );
+    const serverInput = {
+      ...data.estimateInput,
+      isRush: data.isRush,
+      stockStatus: effectiveStockStatus,
+      classification: 'instant_estimate' as const,
+    };
+    estimate = calculateQuote(serverInput, activePricing.rules);
+    storedKnownGrams = estimate.totalFilamentGrams > 0 ? estimate.totalFilamentGrams : storedKnownGrams;
+    storedKnownMinutes = estimate.totalPrintMinutes > 0 ? estimate.totalPrintMinutes : storedKnownMinutes;
+    reviewedInputJson = JSON.stringify({
+      input: serverInput,
+      filamentProductIds,
+    });
+  } else if (
     typeof data.knownGrams === 'number' &&
     data.knownGrams > 0 &&
     typeof data.knownPrintMinutes === 'number' &&
     data.knownPrintMinutes > 0
   ) {
     const primaryMaterial = data.materials[0]!;
-    estimate = calculateQuote(
-      {
-        plates: [
-          {
-            name: 'Customer Estimate',
-            copies: data.quantity,
-            quantitiesAlreadyMultiplied: false,
-            printTimeMinutes: data.knownPrintMinutes,
-            filaments: [
-              {
-                materialCode: primaryMaterial.materialCode,
-                colourName: primaryMaterial.colourName || undefined,
-                totalGrams: data.knownGrams,
-              },
-            ],
-          },
-        ],
-        isRush: data.isRush,
-        classification: 'instant_estimate',
-      },
+    const singleInput = {
+      plates: [
+        {
+          name: 'Customer Estimate',
+          copies: data.quantity,
+          quantitiesAlreadyMultiplied: false,
+          printTimeMinutes: data.knownPrintMinutes,
+          filaments: [
+            {
+              materialCode: primaryMaterial.materialCode,
+              colourName: primaryMaterial.colourName || undefined,
+              productId: primaryMaterial.productId ?? null,
+              totalGrams: data.knownGrams,
+            },
+          ],
+        },
+      ],
+      cadDesignHours: 0,
+      finishingHours: 0,
+      isRush: data.isRush,
+      specialOrders: [],
+      discountPercent: 0,
+      discountFixedCents: 0,
+      stockStatus: 'in_stock' as const,
+      classification: 'instant_estimate' as const,
+    };
+    const filamentProductIds = [primaryMaterial.productId ?? null];
+    const { overallStockStatus } = await computeInventoryAndPrinterChecks(
+      c.env.DB,
+      singleInput,
       activePricing.rules,
+      filamentProductIds,
     );
+    const effectiveStockStatus = resolveEffectiveStockStatus(
+      singleInput.stockStatus,
+      overallStockStatus,
+      [],
+    );
+    const serverInput = {
+      ...singleInput,
+      stockStatus: effectiveStockStatus,
+    };
+    estimate = calculateQuote(serverInput, activePricing.rules);
+    reviewedInputJson = JSON.stringify({
+      input: serverInput,
+      filamentProductIds,
+    });
   }
 
   const trackingToken = generateRandomToken(32);
@@ -385,6 +488,7 @@ publicRoutes.post('/quotes', async (c) => {
         quality_requirement, notes, is_rush,
         known_grams, known_print_minutes,
         pricing_version_id, pricing_snapshot_json,
+        reviewed_input_json,
         estimate_json, estimated_total_cents, estimated_deposit_cents,
         ip_rights_confirmed, policy_accepted, consent_recorded_at,
         ip_hash, admin_notes, created_at, updated_at
@@ -396,6 +500,7 @@ publicRoutes.post('/quotes', async (c) => {
         ?13, ?14, ?15,
         ?16, ?17,
         ?18, ?19,
+        ?26,
         ?20, ?21, ?22,
         1, 1, ?23,
         ?24, '', ?23, ?23
@@ -417,8 +522,8 @@ publicRoutes.post('/quotes', async (c) => {
         data.qualityRequirement,
         data.notes ?? '',
         data.isRush ? 1 : 0,
-        data.knownGrams ?? null,
-        data.knownPrintMinutes !== undefined ? Math.round(data.knownPrintMinutes) : null,
+        storedKnownGrams,
+        storedKnownMinutes,
         activePricing.id,
         JSON.stringify(activePricing.rules),
         estimate ? JSON.stringify(estimate) : null,
@@ -427,6 +532,7 @@ publicRoutes.post('/quotes', async (c) => {
         now,
         ipH,
         trackingTokenEnc,
+        reviewedInputJson,
       )
       .run();
 
