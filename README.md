@@ -2,7 +2,7 @@
 
 Custom 3D printing website and business management platform for a home-based studio in **Courtenay, British Columbia, Canada** (serving the Comox Valley — local pickup only, no shipping).
 
-> **Current Status:** Stages **0–7** complete and verified locally (**\$0 spent**). Production Cloudflare deployment is intentionally **not** activated yet and awaits explicit owner approval. See [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md).
+> **Current Status:** Stages **0–7** complete and **Staging (`cv3dp-api-staging`) is live** with password protection and private Google Drive storage verified (**\$0 spent**). Production (`cv3dp-api-prod`) is intentionally **not** deployed yet and awaits explicit owner approval. See [AGENTS.md](AGENTS.md), [docs/AI_COLLABORATION.md](docs/AI_COLLABORATION.md), and [docs/LAUNCH_CHECKLIST.md](docs/LAUNCH_CHECKLIST.md).
 
 ## Architecture Overview
 
@@ -69,3 +69,5 @@ See [docs/TESTING.md](docs/TESTING.md) for details on running unit, API integrat
 - [Testing Guide](docs/TESTING.md)
 - [Known Limitations](docs/KNOWN_LIMITATIONS.md)
 - [Decision Log](docs/DECISION_LOG.md)
+- [AI Agent Instructions (AGENTS.md)](AGENTS.md)
+- [AI Co-Editing Guide (ChatGPT / Codex + Antigravity)](docs/AI_COLLABORATION.md)

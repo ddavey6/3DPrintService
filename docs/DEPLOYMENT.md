@@ -50,3 +50,17 @@
    - Update `PUBLIC_BASE_URL` in `apps/api/wrangler.toml` (`[env.production.vars]`) and redeploy.
    - Add the new hostname to the Cloudflare Turnstile widget.
    - Zero application code changes required.
+
+## Automatic Staging Deploys (Cloudflare Workers Builds — Free Tier)
+
+To auto-deploy every PR merged to `main` onto `cv3dp-api-staging` (staying inside Cloudflare's free `3,000` build minutes/month):
+
+1. Open **Cloudflare Dashboard → Workers & Pages → `cv3dp-api-staging` → Settings → Build → Connect**.
+2. Authorize **only** `ddavey6/3DPrintService` (never select unrelated repositories).
+3. Configure:
+   - **Production branch:** `main`
+   - **Root directory:** `/`
+   - **Build command:** `pnpm build`
+   - **Deploy command:** `pnpm run deploy:staging`
+   - **Non-production / Preview branch builds:** **OFF** *(avoids publishing extra un-gated PR preview URLs)*
+4. When a PR adds a new D1 migration under `apps/api/migrations/`, run `pnpm run db:migrate:staging` before verifying the updated Worker on staging. See [AI_COLLABORATION.md](AI_COLLABORATION.md) for the full ChatGPT/Codex + Antigravity workflow.

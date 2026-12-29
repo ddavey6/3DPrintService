@@ -23,6 +23,9 @@
     "test:e2e:stage6": "node --experimental-strip-types tests/e2e/stage6.spec.ts",
     "test:e2e:stage7": "node --experimental-strip-types tests/e2e/stage7.spec.ts",
     "test:backup": "node scripts/verify-backup-restore.mjs",
+    "verify:ci": "pnpm typecheck && pnpm test:unit && pnpm test:api && node scripts/verify-backup-restore.mjs --skip-wrangler && pnpm build",
+    "deploy:staging": "pnpm --filter @cv3dp/api exec wrangler deploy --env staging",
+    "db:migrate:staging": "pnpm --filter @cv3dp/api exec wrangler d1 migrations apply cv3dp-db-staging --env staging --remote",
     "db:migrate:local": "pnpm --filter @cv3dp/api db:migrate:local"
   },
   "devDependencies": {

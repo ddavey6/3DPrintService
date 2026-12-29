@@ -1,7 +1,7 @@
 # Implementation Status
 
-**Last Updated:** 2026-12-28 (Stages 0–7 complete and verified locally; **\$0 spent**; awaiting owner approval before any remote deployment)
-**Active Stage:** Launch-Ready Locally — Ready for owner approval to deploy Staging/Production (see `docs/LAUNCH_CHECKLIST.md`), optional Stage 5 LAN Bambu Lab hardware probe, or Stage 8 enhancements
+**Last Updated:** 2026-12-28 (Stages 0–7 complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
+**Active Stage:** Staging Live & AI Co-Editing Ready — Ready for ChatGPT/Codex connection, UI fine-tuning, optional Stage 4 Brevo/`ntfy` live secrets, optional Stage 5 LAN Bambu Lab hardware probe, or Production launch approval
 
 ## Completed
 
@@ -20,25 +20,34 @@
   - Backup CLI & drills: `scripts/backup-d1.mjs` (SQL export + `.sha256` sidecar), `scripts/verify-backup-restore.mjs` (`pnpm test:backup`, Drill 1 also wired into `.github/workflows/ci.yml`), and gitignored `backups/` / `backup-*.sql` / `cv3dp-backup-*.json`.
   - Updated standalone preview artifact (`comox_valley_3d_printing_preview.html`) with Stage 7 **Backup & Security** tab (interactive SHA-256 backup demo + `$0` safeguards + launch checklist).
 
-## Verification Evidence (2026-12-28, Stage 7)
+## Live Staging & Co-Editing Readiness (2026-12-28)
 
-- `pnpm typecheck`: **Passed** (0 errors across `@cv3dp/core`, `@cv3dp/api`, `@cv3dp/web`; re-checked `@cv3dp/web` after final polish).
+- **Dedicated Staging Worker & D1:** `cv3dp-api-staging` + `cv3dp-db-staging` (`WNAM`, migrations `0001`–`0007` applied, 328 Bambu Lab catalogue products seeded) deployed on Cloudflare Free tier (`$0` spent; `Davey Family Homeschool` untouched; `preview_urls = false`).
+- **Password-Gated Staging Preview:** `siteAccessGateMiddleware` (`apps/api/src/lib/site-gate.ts`) protects all pages, assets (`run_worker_first = true`), and `/api/*` routes via `SITE_ACCESS_PASSWORD` with `X-Robots-Tag: noindex, nofollow`, constant-time verification, and `HttpOnly; SameSite=Lax; Secure` cookie.
+- **Owner Admin Account Bootstrapped:** Owner set a distinct strong password directly in Cloudflare Dashboard (`ADMIN_BOOTSTRAP_PASSWORD`), signed in once to hash it into D1 (`admin_users = 1`), and removed the one-time bootstrap secret.
+- **Google Drive Private Storage Verified:** All 4 `GOOGLE_DRIVE_*` secrets configured on `cv3dp-api-staging`. Fixed Cloudflare Workers `Illegal invocation` global `fetch` binding in `apps/api/src/lib/storage.ts` (`cd953a4`), redeployed, verified live `.stl` upload (`201`, `storage_provider = "google_drive"`), and cleaned up test records.
+- **ChatGPT/Codex + Antigravity Co-Editing Setup:** Added root `AGENTS.md`, `.github/pull_request_template.md`, `docs/AI_COLLABORATION.md`, and root `package.json` scripts (`verify:ci`, `deploy:staging`, `db:migrate:staging`).
+
+## Verification Evidence (2026-12-28)
+
+- `pnpm typecheck`: **Passed** (0 errors across `@cv3dp/core`, `@cv3dp/api`, `@cv3dp/web`).
 - `pnpm test:unit`: **73 / 73 passed** (10 test files, incl. `security.test.ts` 4/4).
-- `pnpm test:api`: **27 / 27 passed** (7 test files, incl. `stage7.test.ts` 4/4).
+- `pnpm test:api`: **28 / 28 passed** (7 test files, incl. `stage7.test.ts` 5/5 with `SITE_ACCESS_PASSWORD` gate tests).
 - `pnpm test:backup`: **Passed** (Drill 1: 25 tables, `integrity_check=ok`, `fk_errors=0`; Drill 2: real Wrangler D1 export `307,872` bytes restored cleanly with `329` `filament_products`).
-- `pnpm build`: **Passed** (`1.14s`; `index-BOmWyU6D.css` `38.87 kB` / `7.41 kB` gzip; `index-pkj0tKZq.js` `859.16 kB` / `229.38 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`; `dist/_headers` present, `791` bytes).
+- `pnpm build`: **Passed** (`index-BOmWyU6D.css` `38.87 kB` / `7.41 kB` gzip; `index-pkj0tKZq.js` `859.16 kB` / `229.38 kB` gzip; lazy `ModelPreview3D` `623.13 kB` & OCR `17.21 kB`; `dist/_headers` present).
 - Playwright E2E suites on fresh local Wrangler D1 instances (`1280×800` desktop + `390×844` iPhone, zero console/page errors, zero horizontal overflow):
-  - **ALL 7 suites passed:** `stage1`, `stage2`, `stage3`, `stage4`, `stage5`, `stage6`, and `stage7` (full 24-step acceptance workflow + backup export/verify/cleanup; `stage7` re-run after final CSS polish).
-- Visually inspected all 5 Stage 7 screenshots (`desktop-stage7-home.png`, `mobile-stage7-home.png`, `desktop-stage7-estimate.png`, `desktop-stage7-settings-backup.png`, `mobile-stage7-settings-backup.png`); re-inspected both Settings Backup shots after symmetric 3×2 / 2×3 grid and checkmark alignment fixes.
-- Standalone preview HTML artifact verified in headless Chrome (`1280×800` & `390×844`, `HERO_IMG` intact `720×540`, interactive backup export + SHA-256 verify passed, zero errors, zero overflow).
+  - **ALL 7 suites passed:** `stage1`, `stage2`, `stage3`, `stage4`, `stage5`, `stage6`, and `stage7` (full 24-step acceptance workflow + backup export/verify/cleanup).
+- Live Staging smoke tests passed: locked `/` & `/api/public/config` return `401` (`noindex, nofollow`), wrong password returns `401`, valid password sets `HttpOnly; Secure` cookie and unlocks `/` + `/api/public/config` (`200`), live Google Drive upload returns `201` (`storage_provider = "google_drive"`).
 
 ## Not Yet Active / Pending Owner Decisions
 
-- **Staging / Production Deployment:** Awaiting explicit owner approval (see `docs/LAUNCH_CHECKLIST.md` & `docs/DEPLOYMENT.md`). **\$0 spent**; `Davey Family Homeschool` untouched.
+- **Production Deployment (`cv3dp-api-prod`):** Inactive awaiting explicit owner approval (see `docs/LAUNCH_CHECKLIST.md` & `docs/DEPLOYMENT.md`). **\$0 spent**; `Davey Family Homeschool` untouched.
+- **Stage 4 Live Notification Secrets:** Brevo Free & `ntfy.sh` secrets not yet set on `cv3dp-api-staging` (optional next step).
 - **Stage 5 Physical Hardware Probe:** Deferred by owner; run `tools/bambu-bridge/poc-probe.mjs` on your home LAN whenever ready.
 - **Courtenay / BC Business & Tax Confirmations:** GST (`5%`) and BC PST (`7%`) remain defaulted `OFF` pending owner verification.
 - **Stage 8 (Optional Future):** Passkeys/Face ID MFA, automatic online slicing, Stripe/Square online checkout, custom `.ca` domain.
 
 ## Next Recommended Antigravity Model
 
-- **Staging Launch / Optional Bambu LAN Check / Stage 8 Planning:** `Orchestrator (Gemini Neon)` (or `Gemini Neon` at `Medium`/`High`; `Gemini Helium` at `High` on trial plans).
+- **UI Fine-Tuning / Feature Work:** `Gemini Neon` at `High` (or `Gemini Helium` at `High` on trial plans).
+- **Brevo/`ntfy` Wiring, Bambu LAN Check, or Production Deploy:** `Gemini Neon` at `Medium` (or `Gemini Helium` at `Medium` on trial plans).
