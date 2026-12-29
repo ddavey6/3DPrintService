@@ -20,9 +20,11 @@ database_name = "cv3dp-db-local"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
-# Dedicated staging environment (placeholder DB ID — replace before deploying)
+# Dedicated staging environment
 [env.staging]
 name = "cv3dp-api-staging"
+workers_dev = true
+preview_urls = false
 
 [env.staging.assets]
 directory = "../web/dist"
@@ -32,14 +34,14 @@ run_worker_first = true
 
 [env.staging.vars]
 ENVIRONMENT = "staging"
-PUBLIC_BASE_URL = "https://cv3dp-api-staging.YOUR-SUBDOMAIN.workers.dev"
+PUBLIC_BASE_URL = "https://cv3dp-api-staging.ddavey6.workers.dev"
 TURNSTILE_SITE_KEY = ""
 TURNSTILE_BYPASS_LOCAL = "false"
 
 [[env.staging.d1_databases]]
 binding = "DB"
 database_name = "cv3dp-db-staging"
-database_id = "REPLACE-WITH-STAGING-D1-ID"
+database_id = "26640987-5cce-4e54-b4f1-dee3653ad59d"
 migrations_dir = "migrations"
 
 # Dedicated production environment (placeholder DB ID — replace before deploying)
