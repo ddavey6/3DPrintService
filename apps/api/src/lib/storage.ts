@@ -65,7 +65,7 @@ export class GoogleDriveStorageAdapter implements FileStorageAdapter {
 
   constructor(config: GoogleDriveConfig) {
     this.cfg = config;
-    this.fetchFn = config.fetchImpl ?? fetch;
+    this.fetchFn = config.fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
   private async getAccessToken(): Promise<string> {
