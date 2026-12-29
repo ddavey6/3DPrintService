@@ -699,3 +699,223 @@ export function parseSlicerFile(filename: string, bytes: Uint8Array): SlicerPars
       'No slicing stats found in this .3mf. Slice in Bambu Studio and export a .gcode.3mf file, paste a screenshot, or enter values manually.',
   };
 }
+
+export interface CustomerMaterialRequest {
+  materialCode: string;
+  colourName?: string | null;
+  productId?: number | null;
+}
+
+export interface CatalogueSwatchHint {
+  id: number;
+  manufacturer?: string;
+  materialCode: string;
+  colourName: string;
+  swatchHex?: string | null;
+  swatchHexes?: string[] | null;
+}
+
+export interface MappedFilamentMatch {
+  customerIndex: number | null;
+  materialCode: string;
+  colourName: string;
+  productId: number | null;
+  matchReason:
+    | 'hex_match'
+    | 'position_match'
+    | 'material_match'
+    | 'fallback_position'
+    | 'unmatched';
+}
+
+function extractHexFromText(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const direct = normalizeHexColour(raw);
+  if (direct) return direct;
+  const embedded = /#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/.exec(raw);
+  if (embedded) return normalizeHexColour(embedded[1]);
+  return undefined;
+}
+
+/**
+ * Matches parsed slicer/OCR filament entries to customer-requested material rows 1-to-1
+ * without ever reusing a customer row index (P1-4).
+ * Priority:
+ * 1) Exact hex colour match (alpha stripped) with same materialCode
+ * 2) Same filament index unused + same materialCode
+ * 3) Next unused customer row matching materialCode
+ * 4) If isGenericFallback (e.g. OCR), preserve unused customer item at the same index
+ */
+export function mapParsedFilamentsToCustomerRequest(
+  parsedFilaments: ReadonlyArray<{
+    materialCode: string;
+    colourHex?: string | null;
+    colourName?: string | null;
+  }>,
+  customerMaterials: ReadonlyArray<CustomerMaterialRequest>,
+  catalogueSwatches: ReadonlyArray<CatalogueSwatchHint> = [],
+  options?: { isGenericFallback?: boolean },
+): MappedFilamentMatch[] {
+  const usedIndices = new Set<number>();
+  const swatchByProductId = new Map<number, CatalogueSwatchHint>();
+  for (const sw of catalogueSwatches) {
+    swatchByProductId.set(sw.id, sw);
+  }
+
+  const getCustomerHexes = (cust: CustomerMaterialRequest): Set<string> => {
+    const out = new Set<string>();
+    const fromColour = extractHexFromText(cust.colourName);
+    if (fromColour) out.add(fromColour);
+    if (typeof cust.productId === 'number' && cust.productId > 0) {
+      const sw = swatchByProductId.get(cust.productId);
+      if (sw) {
+        const primary = normalizeHexColour(sw.swatchHex);
+        if (primary) out.add(primary);
+        if (Array.isArray(sw.swatchHexes)) {
+          for (const h of sw.swatchHexes) {
+            const nh = normalizeHexColour(h);
+            if (nh) out.add(nh);
+          }
+        }
+      }
+    }
+    return out;
+  };
+
+  const isGenericMaterialLabel = (label: string, matCode: string): boolean => {
+    const upper = label.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+    if (!upper) return true;
+    const matNorm = matCode.toUpperCase();
+    if (upper === matNorm) return true;
+    return [
+      'PLA',
+      'PLA_BASIC',
+      'PLA_MATTE',
+      'PLA_SILK',
+      'PLA_CF',
+      'PETG',
+      'PETG_BASIC',
+      'PETG_HF',
+      'PETG_TRANSLUCENT',
+      'PETG_CF',
+      'ABS',
+      'ASA',
+      'TPU',
+      'TPU_95A',
+      'PC',
+      'PA',
+      'PA_CF',
+      'PA6_CF',
+      'PA12_CF',
+      'PAHT_CF',
+      'MATERIAL',
+    ].includes(upper);
+  };
+
+  const buildMatchedColourLabel = (
+    parsedColourName: string,
+    matCode: string,
+    cust: CustomerMaterialRequest,
+  ): string => {
+    const trimmed = parsedColourName.trim();
+    const isReplaceable =
+      !trimmed ||
+      /^#?[0-9a-fA-F]{6,8}$/.test(trimmed) ||
+      /^[A-Za-z0-9_-]+\s+#[0-9a-fA-F]{6,8}$/.test(trimmed) ||
+      isGenericMaterialLabel(trimmed, matCode);
+    if (isReplaceable && cust.colourName?.trim()) {
+      return cust.colourName.trim();
+    }
+    if (!isReplaceable) {
+      return trimmed;
+    }
+    if (typeof cust.productId === 'number' && cust.productId > 0) {
+      const sw = swatchByProductId.get(cust.productId);
+      if (sw) {
+        return sw.manufacturer ? `${sw.manufacturer} ${sw.colourName}` : sw.colourName;
+      }
+    }
+    return trimmed;
+  };
+
+  const isGenericFallback = Boolean(options?.isGenericFallback);
+
+  return parsedFilaments.map((f, fIdx) => {
+    const parsedHex = normalizeHexColour(f.colourHex) ?? extractHexFromText(f.colourName);
+    const rawColour = (f.colourName ?? '').trim();
+
+    // 1. Exact hex colour match with same materialCode
+    if (parsedHex) {
+      const hexIdx = customerMaterials.findIndex((cust, idx) => {
+        if (usedIndices.has(idx)) return false;
+        if (cust.materialCode !== f.materialCode) return false;
+        return getCustomerHexes(cust).has(parsedHex);
+      });
+      if (hexIdx !== -1) {
+        usedIndices.add(hexIdx);
+        const cust = customerMaterials[hexIdx]!;
+        return {
+          customerIndex: hexIdx,
+          materialCode: f.materialCode,
+          colourName: buildMatchedColourLabel(rawColour, f.materialCode, cust),
+          productId: cust.productId && cust.productId > 0 ? cust.productId : null,
+          matchReason: 'hex_match',
+        };
+      }
+    }
+
+    // 2. Same index fIdx unused + same materialCode
+    if (
+      fIdx < customerMaterials.length &&
+      !usedIndices.has(fIdx) &&
+      customerMaterials[fIdx]!.materialCode === f.materialCode
+    ) {
+      usedIndices.add(fIdx);
+      const cust = customerMaterials[fIdx]!;
+      return {
+        customerIndex: fIdx,
+        materialCode: f.materialCode,
+        colourName: buildMatchedColourLabel(rawColour, f.materialCode, cust),
+        productId: cust.productId && cust.productId > 0 ? cust.productId : null,
+        matchReason: 'position_match',
+      };
+    }
+
+    // 3. Next unused customer row matching materialCode
+    const nextMatIdx = customerMaterials.findIndex(
+      (cust, idx) => !usedIndices.has(idx) && cust.materialCode === f.materialCode,
+    );
+    if (nextMatIdx !== -1) {
+      usedIndices.add(nextMatIdx);
+      const cust = customerMaterials[nextMatIdx]!;
+      return {
+        customerIndex: nextMatIdx,
+        materialCode: f.materialCode,
+        colourName: buildMatchedColourLabel(rawColour, f.materialCode, cust),
+        productId: cust.productId && cust.productId > 0 ? cust.productId : null,
+        matchReason: 'material_match',
+      };
+    }
+
+    // 4. Generic OCR fallback: preserve unused customer material/colour/product at fIdx
+    if (isGenericFallback && fIdx < customerMaterials.length && !usedIndices.has(fIdx)) {
+      usedIndices.add(fIdx);
+      const cust = customerMaterials[fIdx]!;
+      return {
+        customerIndex: fIdx,
+        materialCode: cust.materialCode,
+        colourName: buildMatchedColourLabel(rawColour, cust.materialCode, cust),
+        productId: cust.productId && cust.productId > 0 ? cust.productId : null,
+        matchReason: 'fallback_position',
+      };
+    }
+
+    return {
+      customerIndex: null,
+      materialCode: f.materialCode,
+      colourName: rawColour,
+      productId: null,
+      matchReason: 'unmatched',
+    };
+  });
+}

@@ -15,6 +15,7 @@ interface EditableFilament {
   id: number;
   materialCode: string;
   colourName: string;
+  productId?: number;
   grams: string;
 }
 
@@ -29,7 +30,7 @@ interface EditablePlate {
 }
 
 export function EstimatePage() {
-  const { config } = usePublicConfig();
+  const { config, loading: configLoading, isLive, retrying, refreshConfig } = usePublicConfig();
   const { pricing } = config;
   const defaultMaterial = pricing.rules.materials[0]?.code ?? 'PLA_BASIC';
 
@@ -50,15 +51,25 @@ export function EstimatePage() {
   const [isRush, setIsRush] = useState(false);
   const [stockStatus, setStockStatus] = useState<'in_stock' | 'insufficient_stock' | 'special_order'>('in_stock');
   const [catalogue, setCatalogue] = useState<PublicCatalogueItem[]>([]);
+  const [catalogueError, setCatalogueError] = useState<string | null>(null);
   const [serverVerified, setServerVerified] = useState<QuoteCalculationResult | null>(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
 
-  useEffect(() => {
+  const loadCatalogue = () => {
     api
       .getPublicCatalogue()
-      .then((res) => setCatalogue(res.items))
-      .catch(() => {});
+      .then((res) => {
+        setCatalogue(res.items);
+        setCatalogueError(null);
+      })
+      .catch(() => {
+        setCatalogueError('Live colour stock could not be loaded. Rates still calculate normally.');
+      });
+  };
+
+  useEffect(() => {
+    loadCatalogue();
   }, []);
 
   const calcInput: QuoteCalculationInput = useMemo(
@@ -72,12 +83,16 @@ export function EstimatePage() {
         filaments: p.filaments.map((f) => ({
           materialCode: f.materialCode,
           colourName: f.colourName.trim() || undefined,
+          ...(f.productId ? { productId: f.productId } : {}),
           totalGrams: Math.max(0, Number(f.grams) || 0),
         })),
       })),
       cadDesignHours: Math.max(0, Number(cadHours) || 0),
       finishingHours: Math.max(0, Number(finishingHours) || 0),
       isRush,
+      specialOrders: [],
+      discountPercent: 0,
+      discountFixedCents: 0,
       stockStatus,
       classification: 'instant_estimate',
     }),
@@ -175,6 +190,9 @@ export function EstimatePage() {
     try {
       const res = await api.calculateEstimate(calcInput);
       setServerVerified(res.estimate);
+      if (res.overallStockStatus) {
+        setStockStatus(res.overallStockStatus);
+      }
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : 'Unable to verify estimate.');
     } finally {
@@ -185,9 +203,11 @@ export function EstimatePage() {
   const firstPlate = plates[0];
   const firstFil = firstPlate?.filaments[0];
   const prefillParams = new URLSearchParams();
+  prefillParams.set('from', 'estimate');
   if (firstFil) {
     prefillParams.set('material', firstFil.materialCode);
     if (firstFil.colourName) prefillParams.set('colour', firstFil.colourName);
+    if (firstFil.productId) prefillParams.set('productId', String(firstFil.productId));
   }
   if (shownEstimate.totalFilamentGrams > 0) {
     prefillParams.set('grams', String(shownEstimate.totalFilamentGrams));
@@ -197,6 +217,8 @@ export function EstimatePage() {
   }
   if (isRush) prefillParams.set('rush', '1');
 
+  const estimateTransfer = { calcInput, summary: shownEstimate };
+
   return (
     <div className="stack-lg">
       <div className="section-header" style={{ marginBottom: 0 }}>
@@ -205,6 +227,32 @@ export function EstimatePage() {
           Know your sliced grams and printing time from Bambu Studio or MakerWorld? Enter them below for an immediate CAD estimate.
         </p>
       </div>
+
+      {!configLoading && !isLive && (
+        <div className="callout callout-warn row-between small" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <span>Using built-in default rates because live studio pricing could not be reached.</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              void refreshConfig();
+              loadCatalogue();
+            }}
+            disabled={retrying}
+          >
+            {retrying ? 'Retrying...' : 'Retry Live Pricing'}
+          </button>
+        </div>
+      )}
+
+      {catalogueError && (
+        <div className="callout callout-info row-between xsmall" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <span>{catalogueError}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadCatalogue}>
+            Retry Colours
+          </button>
+        </div>
+      )}
 
       <div className="callout callout-warn">
         <strong>Instant Estimate — Not a Binding Quote.</strong> Final pricing is confirmed only after we review and slice your model in Bambu Studio (including supports, purge, and prime tower filament).
@@ -290,7 +338,10 @@ export function EstimatePage() {
                       className="select"
                       value={fil.materialCode}
                       onChange={(e) =>
-                        updateFilament(plate.id, fil.id, { materialCode: e.target.value })
+                        updateFilament(plate.id, fil.id, {
+                          materialCode: e.target.value,
+                          productId: undefined,
+                        })
                       }
                     >
                       {pricing.rules.materials.map((m) => (
@@ -312,12 +363,15 @@ export function EstimatePage() {
                       value={fil.colourName}
                       onChange={(e) => {
                         const val = e.target.value;
-                        updateFilament(plate.id, fil.id, { colourName: val });
                         const match = catalogue.find(
                           (c) =>
                             c.materialCode === fil.materialCode &&
                             `${c.colourName}`.toLowerCase() === val.trim().toLowerCase(),
                         );
+                        updateFilament(plate.id, fil.id, {
+                          colourName: val,
+                          productId: match ? match.id : undefined,
+                        });
                         if (match) {
                           setStockStatus(
                             match.availabilityStatus === 'special_order'
@@ -557,6 +611,14 @@ export function EstimatePage() {
           <div className="stack-sm" style={{ marginTop: '12px' }}>
             <Link
               to={`/quote?${prefillParams.toString()}`}
+              state={{ estimateTransfer }}
+              onClick={() => {
+                try {
+                  sessionStorage.setItem('cv3dp_pending_estimate', JSON.stringify(estimateTransfer));
+                } catch {
+                  // Ignore storage quota / privacy mode failures
+                }
+              }}
               className="btn btn-primary"
               style={{ width: '100%' }}
             >

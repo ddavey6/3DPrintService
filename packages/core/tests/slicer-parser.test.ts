@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
-import { mapBambuMaterialToCode, parseBambuGcodeText, parseSlicerFile } from '../src/slicer-parser.ts';
+import {
+  mapBambuMaterialToCode,
+  mapParsedFilamentsToCustomerRequest,
+  parseBambuGcodeText,
+  parseSlicerFile,
+} from '../src/slicer-parser.ts';
 
 function buildSliced3mfFixture(sliceInfoXml: string, projectSettings: Record<string, unknown>, modelSettingsXml?: string): Uint8Array {
   const entries: Record<string, Uint8Array> = {
@@ -148,5 +153,62 @@ G28
     expect(res.metadata.configuredFilaments[0]?.colourHex).toBe('#79101A');
     expect(res.thumbnailBytes && res.thumbnailBytes.byteLength > 1000).toBe(true);
     expect(elapsedMs).toBeLessThan(1500);
+  });
+
+  it('P1-4: maps two PLA colours 1-to-1 by hex without reusing a customer index', () => {
+    const customer = [
+      { materialCode: 'PLA_BASIC', colourName: 'Bambu Lab Black', productId: 10 },
+      { materialCode: 'PLA_BASIC', colourName: 'Bambu Lab Jade White', productId: 20 },
+    ];
+    const swatches = [
+      { id: 10, manufacturer: 'Bambu Lab', materialCode: 'PLA_BASIC', colourName: 'Black', swatchHex: '#000000' },
+      { id: 20, manufacturer: 'Bambu Lab', materialCode: 'PLA_BASIC', colourName: 'Jade White', swatchHex: '#FFFFFF' },
+    ];
+    // Reversed plate order with alpha suffixes
+    const mapped = mapParsedFilamentsToCustomerRequest(
+      [
+        { materialCode: 'PLA_BASIC', colourHex: '#FFFFFFFF', colourName: 'PLA #FFFFFF' },
+        { materialCode: 'PLA_BASIC', colourHex: '#000000FF', colourName: 'PLA #000000' },
+        { materialCode: 'PLA_BASIC', colourHex: '#FF0000', colourName: 'PLA #FF0000' },
+      ],
+      customer,
+      swatches,
+    );
+    expect(mapped[0]).toMatchObject({ customerIndex: 1, productId: 20, colourName: 'Bambu Lab Jade White', matchReason: 'hex_match' });
+    expect(mapped[1]).toMatchObject({ customerIndex: 0, productId: 10, colourName: 'Bambu Lab Black', matchReason: 'hex_match' });
+    expect(mapped[2]).toMatchObject({ customerIndex: null, productId: null, matchReason: 'unmatched' });
+  });
+
+  it('P1-4: maps mixed PLA + TPU materials by material code without overwriting product IDs', () => {
+    const customer = [
+      { materialCode: 'PLA_BASIC', colourName: 'Bambu Lab Black', productId: 11 },
+      { materialCode: 'TPU', colourName: 'Bambu Lab Teal', productId: 22 },
+    ];
+    const mapped = mapParsedFilamentsToCustomerRequest(
+      [
+        { materialCode: 'TPU', colourName: 'TPU' },
+        { materialCode: 'PLA_BASIC', colourName: 'PLA' },
+      ],
+      customer,
+    );
+    expect(mapped[0]).toMatchObject({ customerIndex: 1, materialCode: 'TPU', productId: 22, colourName: 'Bambu Lab Teal', matchReason: 'material_match' });
+    expect(mapped[1]).toMatchObject({ customerIndex: 0, materialCode: 'PLA_BASIC', productId: 11, colourName: 'Bambu Lab Black', matchReason: 'material_match' });
+  });
+
+  it('P1-4: keeps customer material/product on generic OCR fallback without duplicating indices', () => {
+    const customer = [
+      { materialCode: 'PETG_BASIC', colourName: 'Bambu Lab Translucent Blue', productId: 33 },
+    ];
+    const mapped = mapParsedFilamentsToCustomerRequest(
+      [
+        { materialCode: 'PLA_BASIC', colourName: '' },
+        { materialCode: 'PLA_BASIC', colourName: '' },
+      ],
+      customer,
+      [],
+      { isGenericFallback: true },
+    );
+    expect(mapped[0]).toMatchObject({ customerIndex: 0, materialCode: 'PETG_BASIC', productId: 33, colourName: 'Bambu Lab Translucent Blue', matchReason: 'fallback_position' });
+    expect(mapped[1]).toMatchObject({ customerIndex: null, materialCode: 'PLA_BASIC', productId: null, matchReason: 'unmatched' });
   });
 });

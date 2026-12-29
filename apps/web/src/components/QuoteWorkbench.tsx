@@ -2,7 +2,9 @@ import { useEffect, useState, type ClipboardEvent, type DragEvent } from 'react'
 import {
   formatCad,
   formatDuration,
+  mapParsedFilamentsToCustomerRequest,
   parseSlicerFile,
+  type EstimatedJobProfitabilityResult,
   type QuoteCalculationInput,
   type QuoteCalculationResult,
   type SpecialOrderItem,
@@ -233,6 +235,22 @@ export function QuoteWorkbench({
   const [calcResult, setCalcResult] = useState<QuoteCalculationResult | null>(
     detail.quote.approvedQuote ?? detail.quote.estimate,
   );
+  const [detectedStockStatus, setDetectedStockStatus] = useState<
+    'in_stock' | 'insufficient_stock' | 'special_order'
+  >(detail.quote.reviewedInput?.input.stockStatus ?? 'in_stock');
+  const [estimatedProfitability, setEstimatedProfitability] =
+    useState<EstimatedJobProfitabilityResult | null>(detail.estimatedProfitability ?? null);
+  const [importReview, setImportReview] = useState<{
+    sourceLabel: string;
+    mappings: Array<{
+      plateName: string;
+      parsedSummary: string;
+      customerSummary: string;
+      mappedLabel: string;
+      matchReason: string;
+    }>;
+  } | null>(null);
+  const [importConfirmed, setImportConfirmed] = useState(false);
   const [inventoryChecks, setInventoryChecks] = useState<InventoryCheckLine[]>([]);
   const [printerCompat, setPrinterCompat] = useState<PrinterCompatibilityResult[]>([]);
   const [recalculating, setRecalculating] = useState(false);
@@ -256,6 +274,10 @@ export function QuoteWorkbench({
     setSpecialOrders(init.specialOrders);
     setAssignedPrinterId(init.assignedPrinterId);
     setCalcResult(detail.quote.approvedQuote ?? detail.quote.estimate);
+    setDetectedStockStatus(detail.quote.reviewedInput?.input.stockStatus ?? 'in_stock');
+    setEstimatedProfitability(detail.estimatedProfitability ?? null);
+    setImportReview(null);
+    setImportConfirmed(false);
     setPublicNote(detail.quote.approvedQuote?.publicNote ?? '');
     setInventoryChecks([]);
     setPrinterCompat([]);
@@ -286,28 +308,63 @@ export function QuoteWorkbench({
 
       if (parsed.hasSlicingStats && parsed.plates.length > 0) {
         let seq = nextKey;
+        const swatches = catalogueProducts.map((cp) => ({
+          id: cp.id,
+          manufacturer: cp.manufacturer,
+          materialCode: cp.materialCode,
+          colourName: cp.colourName,
+          swatchHex: cp.swatchHex,
+          swatchHexes: cp.swatchHexes,
+        }));
+        const reviewMappings: Array<{
+          plateName: string;
+          parsedSummary: string;
+          customerSummary: string;
+          mappedLabel: string;
+          matchReason: string;
+        }> = [];
         const mappedPlates: EditablePlateRow[] = parsed.plates.map((p, idx) => {
           const mins = Math.round(p.printTimeMinutes);
+          const plateName = p.name || `Plate ${idx + 1}`;
+          const detailFils = parsed.plateDetails[idx]?.filaments ?? [];
+          const matches = mapParsedFilamentsToCustomerRequest(
+            p.filaments.map((f, fIdx) => ({
+              materialCode: f.materialCode,
+              colourHex: detailFils[fIdx]?.colourHex,
+              colourName: f.colourName,
+            })),
+            detail.quote.materials,
+            swatches,
+          );
           return {
             key: seq++,
-            name: p.name || `Plate ${idx + 1}`,
+            name: plateName,
             copies: '1',
             quantitiesAlreadyMultiplied: true,
             hours: String(Math.floor(mins / 60)),
             minutes: String(mins % 60),
             filaments: p.filaments.map((f, fIdx) => {
-              const reqAtIdx = detail.quote.materials[fIdx];
-              const matchedReq =
-                (reqAtIdx && reqAtIdx.materialCode === f.materialCode ? reqAtIdx : null) ??
-                detail.quote.materials.find((m) => m.materialCode === f.materialCode && m.productId) ??
-                null;
-              const slicerColour = (f.colourName ?? '').trim();
-              const isBareHex = /^#?[0-9a-f]{6,8}$/i.test(slicerColour);
+              const matched = matches[fIdx]!;
+              const custReq =
+                matched.customerIndex !== null
+                  ? detail.quote.materials[matched.customerIndex]
+                  : null;
+              reviewMappings.push({
+                plateName,
+                parsedSummary: `${f.materialCode.replace(/_/g, ' ')}${f.colourName ? ` (${f.colourName})` : ''} · ${f.totalGrams ?? 0} g`,
+                customerSummary: custReq
+                  ? `${custReq.materialCode.replace(/_/g, ' ')}${custReq.colourName ? ` (${custReq.colourName})` : ''}`
+                  : 'No matching customer row',
+                mappedLabel: matched.productId
+                  ? `Linked product #${matched.productId}`
+                  : matched.colourName || matched.materialCode,
+                matchReason: matched.matchReason,
+              });
               return {
                 key: seq++,
-                materialCode: f.materialCode,
-                colourName: !slicerColour || isBareHex ? (matchedReq?.colourName ?? slicerColour) : slicerColour,
-                productId: matchedReq?.productId ? String(matchedReq.productId) : '',
+                materialCode: matched.materialCode,
+                colourName: matched.colourName,
+                productId: matched.productId ? String(matched.productId) : '',
                 totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
                 modelGrams: '',
                 supportGrams: '',
@@ -321,6 +378,11 @@ export function QuoteWorkbench({
         });
         setNextKey(seq);
         setPlates(mappedPlates);
+        setImportReview({
+          sourceLabel: file.name,
+          mappings: reviewMappings,
+        });
+        setImportConfirmed(false);
         setPendingImportMeta({
           sourceType: parsed.fileFormat === 'gcode' ? 'gcode' : 'sliced_3mf',
           filename: file.name,
@@ -377,32 +439,80 @@ export function QuoteWorkbench({
 
       if (parsed.plates.length > 0) {
         let seq = nextKey;
+        const swatches = catalogueProducts.map((cp) => ({
+          id: cp.id,
+          manufacturer: cp.manufacturer,
+          materialCode: cp.materialCode,
+          colourName: cp.colourName,
+          swatchHex: cp.swatchHex,
+          swatchHexes: cp.swatchHexes,
+        }));
+        const reviewMappings: Array<{
+          plateName: string;
+          parsedSummary: string;
+          customerSummary: string;
+          mappedLabel: string;
+          matchReason: string;
+        }> = [];
         const mapped: EditablePlateRow[] = parsed.plates.map((p, idx) => {
           const mins = Math.round(p.printTimeMinutes);
+          const plateName = p.name || `Plate ${idx + 1}`;
+          const matches = mapParsedFilamentsToCustomerRequest(
+            p.filaments.map((f) => ({
+              materialCode: f.materialCode,
+              colourName: f.colourName,
+            })),
+            detail.quote.materials,
+            swatches,
+            { isGenericFallback: true },
+          );
           return {
             key: seq++,
-            name: p.name || `Plate ${idx + 1}`,
+            name: plateName,
             copies: '1',
             quantitiesAlreadyMultiplied: true,
             hours: mins > 0 ? String(Math.floor(mins / 60)) : '',
             minutes: mins > 0 ? String(mins % 60) : '',
-            filaments: p.filaments.map((f) => ({
-              key: seq++,
-              materialCode: f.materialCode,
-              colourName: f.colourName ?? '',
-              productId: '',
-              totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
-              modelGrams: parsed.breakdown.modelGrams ? String(parsed.breakdown.modelGrams) : '',
-              supportGrams: parsed.breakdown.supportGrams ? String(parsed.breakdown.supportGrams) : '',
-              flushedGrams: parsed.breakdown.flushedGrams ? String(parsed.breakdown.flushedGrams) : '',
-              primeTowerGrams: parsed.breakdown.primeTowerGrams ? String(parsed.breakdown.primeTowerGrams) : '',
-              brimGrams: parsed.breakdown.brimGrams ? String(parsed.breakdown.brimGrams) : '',
-              showBreakdown: false,
-            })),
+            filaments: p.filaments.map((f, fIdx) => {
+              const matched = matches[fIdx]!;
+              const custReq =
+                matched.customerIndex !== null
+                  ? detail.quote.materials[matched.customerIndex]
+                  : null;
+              reviewMappings.push({
+                plateName,
+                parsedSummary: `OCR ${f.materialCode.replace(/_/g, ' ')} · ${f.totalGrams ?? 0} g`,
+                customerSummary: custReq
+                  ? `${custReq.materialCode.replace(/_/g, ' ')}${custReq.colourName ? ` (${custReq.colourName})` : ''}`
+                  : 'No matching customer row',
+                mappedLabel: matched.productId
+                  ? `Linked product #${matched.productId}`
+                  : matched.colourName || matched.materialCode,
+                matchReason: matched.matchReason,
+              });
+              return {
+                key: seq++,
+                materialCode: matched.materialCode,
+                colourName: matched.colourName,
+                productId: matched.productId ? String(matched.productId) : '',
+                totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
+                modelGrams: parsed.breakdown.modelGrams ? String(parsed.breakdown.modelGrams) : '',
+                supportGrams: parsed.breakdown.supportGrams ? String(parsed.breakdown.supportGrams) : '',
+                flushedGrams: parsed.breakdown.flushedGrams ? String(parsed.breakdown.flushedGrams) : '',
+                primeTowerGrams: parsed.breakdown.primeTowerGrams ? String(parsed.breakdown.primeTowerGrams) : '',
+                brimGrams: parsed.breakdown.brimGrams ? String(parsed.breakdown.brimGrams) : '',
+                showBreakdown: false,
+              };
+            }),
           };
         });
         setNextKey(seq);
         setPlates(mapped);
+        setImportReview({
+          sourceLabel: `OCR: ${labelName}`,
+          mappings: reviewMappings,
+        });
+        setImportConfirmed(false);
       }
 
       setPendingImportMeta({
@@ -456,13 +566,15 @@ export function QuoteWorkbench({
       printTimeMinutes:
         Math.max(0, Number(p.hours) || 0) * 60 + Math.max(0, Number(p.minutes) || 0),
       filaments: p.filaments.map((f) => {
-        filamentProductIds.push(f.productId ? Number(f.productId) : null);
+        const pidNum = f.productId ? Number(f.productId) : null;
+        filamentProductIds.push(pidNum);
         const total = f.totalGrams.trim() ? Number(f.totalGrams) : undefined;
         const hasBreakdown =
           f.modelGrams || f.supportGrams || f.flushedGrams || f.primeTowerGrams || f.brimGrams;
         return {
           materialCode: f.materialCode,
           colourName: f.colourName.trim() || undefined,
+          ...(pidNum ? { productId: pidNum } : {}),
           ...(total !== undefined && Number.isFinite(total) ? { totalGrams: total } : {}),
           ...(hasBreakdown
             ? {
@@ -504,7 +616,7 @@ export function QuoteWorkbench({
         specialOrders: mappedSpecialOrders,
         discountPercent: Math.min(100, Math.max(0, Number(discountPercent) || 0)),
         discountFixedCents: dollarsToCents(discountFixedDollars),
-        stockStatus: mappedSpecialOrders.length > 0 ? 'special_order' : 'in_stock',
+        stockStatus: mappedSpecialOrders.length > 0 ? 'special_order' : detectedStockStatus,
         classification: 'reviewed_quote',
       },
       filamentProductIds,
@@ -525,8 +637,12 @@ export function QuoteWorkbench({
         ...(pendingImportMeta ? { slicerImport: pendingImportMeta } : {}),
       });
       setCalcResult(res.result);
+      setDetectedStockStatus(res.overallStockStatus);
       setInventoryChecks(res.inventoryChecks);
       setPrinterCompat(res.printerCompatibility);
+      if (res.estimatedProfitability !== undefined) {
+        setEstimatedProfitability(res.estimatedProfitability);
+      }
       setPendingImportMeta(null);
       setWbMessage(`Recalculated using locked pricing v${res.pricingVersionNumber} (${res.statusLabel}).`);
       await onUpdated();
@@ -538,6 +654,10 @@ export function QuoteWorkbench({
   };
 
   const handleApprove = async () => {
+    if (importReview && !importConfirmed) {
+      setWbError('Please review the imported slicer/OCR filament mapping and check the confirmation box before approving.');
+      return;
+    }
     setApproving(true);
     setWbError(null);
     setWbMessage(null);
@@ -552,6 +672,17 @@ export function QuoteWorkbench({
         allowProcurementExceedsTotal: allowOverride,
       });
       setCalcResult(res.approvedQuote);
+      if (res.overallStockStatus) {
+        setDetectedStockStatus(res.overallStockStatus);
+      }
+      if (res.inventoryChecks) {
+        setInventoryChecks(res.inventoryChecks);
+      }
+      if (res.estimatedProfitability !== undefined) {
+        setEstimatedProfitability(res.estimatedProfitability);
+      }
+      setImportReview(null);
+      setImportConfirmed(false);
       setWbMessage(`Quote approved & ready for customer acceptance (expires ${new Date(res.quoteExpiresAt).toLocaleDateString('en-CA')}).`);
       await onUpdated();
     } catch (err) {
@@ -738,6 +869,51 @@ export function QuoteWorkbench({
           </div>
         )}
       </div>
+
+      {importReview && (
+        <div id="wb-import-confirm-card" className="callout callout-warn stack-sm">
+          <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <strong className="small">Confirm Imported Slicer / OCR Mapping</strong>
+            <span className="badge mono">{importReview.sourceLabel}</span>
+          </div>
+          <div className="table-wrap">
+            <table className="table xsmall">
+              <thead>
+                <tr>
+                  <th>Plate</th>
+                  <th>Imported File / OCR</th>
+                  <th>Customer Requested</th>
+                  <th>Matched To</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importReview.mappings.map((m, idx) => (
+                  <tr key={idx}>
+                    <td>{m.plateName}</td>
+                    <td>{m.parsedSummary}</td>
+                    <td>{m.customerSummary}</td>
+                    <td>
+                      {m.mappedLabel}{' '}
+                      <span className="soft">({m.matchReason.replace(/_/g, ' ')})</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
+            <input
+              id="wb-confirm-import"
+              type="checkbox"
+              checked={importConfirmed}
+              onChange={(e) => setImportConfirmed(e.target.checked)}
+            />
+            <span className="small">
+              I have verified the imported grams, print time, and material/colour links match the customer&apos;s request.
+            </span>
+          </label>
+        </div>
+      )}
 
       {/* 3. Editable Plates & Filaments */}
       <div className="stack-sm">
@@ -1260,6 +1436,59 @@ export function QuoteWorkbench({
         </div>
       )}
 
+      {/* Owner-only Private Margin Preview */}
+      {estimatedProfitability && (
+        <div id="wb-margin-preview" className="workbench-plate stack-sm">
+          <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <strong className="small">Private Cost &amp; Margin Preview (Owner Only)</strong>
+            <span
+              className={`badge mono ${
+                estimatedProfitability.estimatedMarginPercent < 20 ? 'badge-warn' : 'badge-ok'
+              }`}
+            >
+              {estimatedProfitability.estimatedMarginPercent.toFixed(1)}% Est. Margin
+            </span>
+          </div>
+          <div className="summary-lines xsmall" style={{ margin: '2px 0' }}>
+            <div className="summary-line">
+              <span className="muted">Pre-tax revenue</span>
+              <span className="mono">{formatCad(estimatedProfitability.revenueCents)}</span>
+            </div>
+            <div className="summary-line">
+              <span className="muted">Est. filament replacement</span>
+              <span className="mono">-{formatCad(estimatedProfitability.filamentRetailCostCents)}</span>
+            </div>
+            <div className="summary-line">
+              <span className="muted">Power + depreciation + failure contingency</span>
+              <span className="mono">
+                -{formatCad(
+                  estimatedProfitability.electricityCostCents +
+                    estimatedProfitability.depreciationCostCents +
+                    estimatedProfitability.failedPrintContingencyCents,
+                )}
+              </span>
+            </div>
+            <div className="summary-line">
+              <span className="muted">Est. studio labour</span>
+              <span className="mono">-{formatCad(estimatedProfitability.labourCostCents)}</span>
+            </div>
+            <div className="summary-line summary-line-total" style={{ fontSize: '0.88rem' }}>
+              <span>Est. Cash Profit (excl. labour/depr.)</span>
+              <span className="mono">{formatCad(estimatedProfitability.estimatedCashProfitCents)}</span>
+            </div>
+            <div className="summary-line">
+              <span>Est. Economic Profit</span>
+              <span className="mono">{formatCad(estimatedProfitability.estimatedEconomicProfitCents)}</span>
+            </div>
+          </div>
+          {estimatedProfitability.estimatedMarginPercent < 20 && (
+            <div className="callout callout-warn xsmall">
+              Margin is below 20%. Double-check print time, filament waste, or consider a manual adjustment before approving.
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Approve & Send */}
       <div className="workbench-plate stack-sm">
         <div className="small" style={{ fontWeight: 700 }}>Approve &amp; Share with Customer</div>
@@ -1279,6 +1508,11 @@ export function QuoteWorkbench({
             <span className="xsmall">I understand procurement exceeds order total and still want to approve.</span>
           </label>
         )}
+        {importReview && !importConfirmed && (
+          <div className="callout callout-warn xsmall">
+            Check the confirmation box in &ldquo;Confirm Imported Slicer / OCR Mapping&rdquo; above before approving.
+          </div>
+        )}
 
         {wbError && <div className="callout callout-danger small">{wbError}</div>}
         {wbMessage && <div id="wb-message" className="callout callout-ok small">{wbMessage}</div>}
@@ -1289,7 +1523,7 @@ export function QuoteWorkbench({
             type="button"
             className="btn btn-primary"
             onClick={() => void handleApprove()}
-            disabled={approving}
+            disabled={approving || (Boolean(importReview) && !importConfirmed)}
           >
             {approving ? 'Approving...' : 'Approve & Send Quote'}
           </button>

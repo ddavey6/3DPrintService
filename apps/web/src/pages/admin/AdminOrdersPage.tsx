@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   LABOUR_TASK_LABELS,
   LABOUR_TASK_TYPES,
@@ -186,13 +186,17 @@ export function AdminOrdersPage() {
       .catch(() => {});
   }, []);
 
+  const loadedOrderIdRef = useRef<number | null>(null);
+  const selectedOrderParam = Number(searchParams.get('selected') || '0');
+
   useEffect(() => {
-    const selectedParam = Number(searchParams.get('selected'));
-    if (Number.isInteger(selectedParam) && selectedParam > 0) {
-      void loadDetail(selectedParam);
+    if (Number.isInteger(selectedOrderParam) && selectedOrderParam > 0) {
+      if (loadedOrderIdRef.current !== selectedOrderParam) {
+        loadedOrderIdRef.current = selectedOrderParam;
+        void loadDetail(selectedOrderParam);
+      }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [selectedOrderParam, loadDetail]);
 
   const handleRecordPayment = async (e: FormEvent) => {
     e.preventDefault();

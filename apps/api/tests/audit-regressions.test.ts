@@ -787,4 +787,150 @@ describe('Audit P0/P1 backend regressions', () => {
     );
     expect(valid.status).toBe(201);
   });
+
+  it('P1-1: defers notifications when hasPendingFiles is true, guards incomplete finalize, stays idempotent, and supports proceeding with URL/desc', async () => {
+    const app = createApp();
+    const env = createTestEnv();
+
+    // 1. Create quote with hasPendingFiles: true and NO URL/desc -> notifications deferred
+    const draftRes = await app.request(
+      'http://127.0.0.1:8787/api/public/quotes',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Taylor Files',
+          customerEmail: 'taylor@example.invalid',
+          hasPendingFiles: true,
+          materials: [{ materialCode: 'PLA_BASIC', colourName: 'Black' }],
+          quantity: 1,
+          qualityRequirement: 'standard',
+          isRush: false,
+          ipRightsConfirmed: true,
+          policyAccepted: true,
+        }),
+      },
+      env,
+    );
+    expect(draftRes.status).toBe(201);
+    const draftJson = (await draftRes.json()) as {
+      trackingToken: string;
+      attachmentsPending: boolean;
+    };
+    expect(draftJson.attachmentsPending).toBe(true);
+
+    const notifCountBefore = await env.DB.prepare(
+      `SELECT COUNT(*) as cnt FROM notification_logs WHERE event_type = 'quote_requested'`,
+    ).first<{ cnt: number }>();
+    expect(Number(notifCountBefore?.cnt ?? 0)).toBe(0);
+
+    // 2. Finalize expecting 1 file before upload -> 409 ATTACHMENTS_INCOMPLETE
+    const incompleteRes = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${draftJson.trackingToken}/finalize`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedFileCount: 1, proceedWithoutMissingFiles: false }),
+      },
+      env,
+    );
+    expect(incompleteRes.status).toBe(409);
+
+    // 3. Finalize with proceedWithoutMissingFiles: true when 0 files and no URL/desc -> 400
+    const emptyProceedRes = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${draftJson.trackingToken}/finalize`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedFileCount: 1, proceedWithoutMissingFiles: true }),
+      },
+      env,
+    );
+    expect(emptyProceedRes.status).toBe(400);
+
+    // 4. Upload a valid ASCII STL file, then finalize -> 200 & logs notifications once
+    const stlText =
+      'solid cube\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 10 0\nendloop\nendfacet\nendsolid cube\n';
+    const form = new FormData();
+    form.append('file', new File([stlText], 'part.stl', { type: 'model/stl' }));
+    const upRes = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${draftJson.trackingToken}/files`,
+      { method: 'POST', body: form },
+      env,
+    );
+    expect(upRes.status).toBe(201);
+
+    const finRes = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${draftJson.trackingToken}/finalize`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedFileCount: 1 }),
+      },
+      env,
+    );
+    expect(finRes.status).toBe(200);
+    const finJson = (await finRes.json()) as { ok: boolean; uploadedCount: number; notified: boolean };
+    expect(finJson).toMatchObject({ ok: true, uploadedCount: 1, notified: true });
+
+    const notifCountAfter = await env.DB.prepare(
+      `SELECT COUNT(*) as cnt FROM notification_logs WHERE event_type = 'quote_requested'`,
+    ).first<{ cnt: number }>();
+    expect(Number(notifCountAfter?.cnt ?? 0)).toBeGreaterThan(0);
+
+    // 5. Repeat finalize -> idempotent, does not double-notify
+    const finAgain = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${draftJson.trackingToken}/finalize`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedFileCount: 1 }),
+      },
+      env,
+    );
+    expect(finAgain.status).toBe(200);
+    const finAgainJson = (await finAgain.json()) as { ok: boolean; notified: boolean; alreadyNotified: boolean };
+    expect(finAgainJson).toMatchObject({ ok: true, notified: false, alreadyNotified: true });
+
+    const notifCountRepeat = await env.DB.prepare(
+      `SELECT COUNT(*) as cnt FROM notification_logs WHERE event_type = 'quote_requested'`,
+    ).first<{ cnt: number }>();
+    expect(Number(notifCountRepeat?.cnt ?? 0)).toBe(Number(notifCountAfter?.cnt ?? 0));
+
+    // 6. Quote with description + hasPendingFiles: true CAN proceed without missing file
+    const descDraftRes = await app.request(
+      'http://127.0.0.1:8787/api/public/quotes',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Morgan Backup',
+          customerEmail: 'morgan@example.invalid',
+          modelDescription: 'Bracket description fallback',
+          hasPendingFiles: true,
+          materials: [{ materialCode: 'PLA_BASIC', colourName: 'Black' }],
+          quantity: 1,
+          qualityRequirement: 'standard',
+          isRush: false,
+          ipRightsConfirmed: true,
+          policyAccepted: true,
+        }),
+      },
+      env,
+    );
+    expect(descDraftRes.status).toBe(201);
+    const descDraft = (await descDraftRes.json()) as { trackingToken: string };
+    const proceedRes = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${descDraft.trackingToken}/finalize`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ expectedFileCount: 1, proceedWithoutMissingFiles: true }),
+      },
+      env,
+    );
+    expect(proceedRes.status).toBe(200);
+    const proceedJson = (await proceedRes.json()) as { ok: boolean; uploadedCount: number; notified: boolean };
+    expect(proceedJson).toMatchObject({ ok: true, uploadedCount: 0, notified: true });
+  });
 });

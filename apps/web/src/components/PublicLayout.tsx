@@ -13,7 +13,7 @@ const NAV_ITEMS = [
 ];
 
 export function PublicLayout({ children }: { children: ReactNode }) {
-  const { config } = usePublicConfig();
+  const { config, loading, retrying, error, refreshConfig } = usePublicConfig();
   const [menuOpen, setMenuOpen] = useState(false);
 
   return (
@@ -70,7 +70,30 @@ export function PublicLayout({ children }: { children: ReactNode }) {
       </header>
 
       <main className="page-main">
-        <div className="container">{children}</div>
+        <div className="container">
+          {!loading && Boolean(error) && (
+            <div
+              id="config-unavailable-banner"
+              role="alert"
+              className="callout callout-warn row-between"
+              style={{ marginBottom: '18px', gap: '12px', flexWrap: 'wrap' }}
+            >
+              <div className="small">
+                <strong>Offline / default rates shown:</strong> We couldn&apos;t reach the live pricing &amp; availability service ({error}). Live uploads and stock checks may be unavailable until connection returns.
+              </div>
+              <button
+                type="button"
+                id="config-retry-btn"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void refreshConfig()}
+                disabled={retrying}
+              >
+                {retrying ? 'Retrying...' : 'Retry Connection'}
+              </button>
+            </div>
+          )}
+          {children}
+        </div>
       </main>
 
       <footer className="site-footer">

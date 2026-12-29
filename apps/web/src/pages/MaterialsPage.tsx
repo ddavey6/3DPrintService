@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AVAILABILITY_LABELS, formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
 import { api, type PublicCatalogueItem } from '../api/client.ts';
@@ -30,7 +30,7 @@ export function MaterialsPage() {
   const [search, setSearch] = useState('');
   const [showLimit, setShowLimit] = useState(36);
 
-  useEffect(() => {
+  const loadCatalogue = useCallback(() => {
     setLoading(true);
     api
       .getPublicCatalogue()
@@ -41,6 +41,10 @@ export function MaterialsPage() {
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load colour availability.'))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    loadCatalogue();
+  }, [loadCatalogue]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -162,7 +166,14 @@ export function MaterialsPage() {
         </div>
 
         {loading && <p className="muted small">Loading live filament availability...</p>}
-        {error && <div className="callout callout-danger small">{error}</div>}
+        {error && (
+          <div className="callout callout-danger small row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <span>{error}</span>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={loadCatalogue}>
+              Retry
+            </button>
+          </div>
+        )}
 
         {!loading && filtered.length === 0 && (
           <div className="panel small muted">

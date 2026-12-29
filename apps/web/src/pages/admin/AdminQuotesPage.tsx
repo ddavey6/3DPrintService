@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ALLOWED_ORDER_TRANSITIONS,
   ORDER_STATUS_LABELS,
@@ -89,8 +89,11 @@ export function AdminQuotesPage() {
       });
   }, []);
 
+  const loadedQuoteIdRef = useRef<number | null>(null);
+
   const loadDetail = useCallback(async (id: number) => {
     setSaveMessage(null);
+    loadedQuoteIdRef.current = id;
     try {
       const res = await api.getQuoteDetail(id);
       setDetail(res);
@@ -103,11 +106,15 @@ export function AdminQuotesPage() {
 
   useEffect(() => {
     if (selectedIdParam > 0) {
-      void loadDetail(selectedIdParam);
-    } else if (quotes.length > 0 && !detail) {
+      if (loadedQuoteIdRef.current !== selectedIdParam) {
+        void loadDetail(selectedIdParam);
+      }
+      return;
+    }
+    if (loadedQuoteIdRef.current === null && quotes.length > 0) {
       void loadDetail(quotes[0]!.id);
     }
-  }, [selectedIdParam, quotes, detail, loadDetail]);
+  }, [selectedIdParam, quotes, loadDetail]);
 
   const handleSave = async () => {
     if (!detail) return;
