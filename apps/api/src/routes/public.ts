@@ -39,6 +39,7 @@ import {
 import { notifyAdminEvent, notifyCustomerOrderEvent } from '../lib/notifications.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
 import { ensureSeeded, getActivePricingVersion, getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
+import { computeInventoryAndPrinterChecks, resolveEffectiveStockStatus } from '../lib/stock-matching.ts';
 import { resolveFileStorage } from '../lib/storage.ts';
 import { verifyTurnstileToken } from '../lib/turnstile.ts';
 import { loadOrderPayments } from './orders.ts';
@@ -110,7 +111,10 @@ publicRoutes.get('/config', async (c) => {
 
   const turnstileSiteKey = c.env.TURNSTILE_SITE_KEY?.trim() ?? '';
   const turnstileBypass =
-    c.env.ENVIRONMENT === 'local' && c.env.TURNSTILE_BYPASS_LOCAL === 'true';
+    (c.env.ENVIRONMENT === 'local' && c.env.TURNSTILE_BYPASS_LOCAL === 'true') ||
+    (c.env.ENVIRONMENT === 'staging' &&
+      Boolean(c.env.SITE_ACCESS_PASSWORD?.trim()) &&
+      !c.env.TURNSTILE_SECRET_KEY?.trim());
 
   const storage = resolveFileStorage(c.env);
   c.header('Cache-Control', 'public, max-age=30');
@@ -277,15 +281,56 @@ publicRoutes.post('/estimate', async (c) => {
   }
 
   const activePricing = await getActivePricingVersion(c.env.DB);
+  const filamentProductIds = parsed.data.plates.flatMap((p) =>
+    p.filaments.map((f) => (typeof f.productId === 'number' && f.productId > 0 ? f.productId : null)),
+  );
+  const hasSpecificColourOrVariant = parsed.data.plates.some((p) =>
+    p.filaments.some((f) => Boolean(f.productId) || Boolean(f.colourName?.trim())),
+  );
+
+  let effectiveStockStatus = parsed.data.stockStatus;
+  let overallStockStatus: 'in_stock' | 'insufficient_stock' | 'special_order' = parsed.data.stockStatus;
+  let inventoryChecks: Awaited<ReturnType<typeof computeInventoryAndPrinterChecks>>['inventoryChecks'] = [];
+  if (hasSpecificColourOrVariant) {
+    const checks = await computeInventoryAndPrinterChecks(
+      c.env.DB,
+      parsed.data,
+      activePricing.rules,
+      filamentProductIds,
+    );
+    inventoryChecks = checks.inventoryChecks;
+    overallStockStatus = checks.overallStockStatus;
+    effectiveStockStatus = resolveEffectiveStockStatus(
+      parsed.data.stockStatus,
+      checks.overallStockStatus,
+      parsed.data.specialOrders,
+    );
+  }
+
   // Public endpoint always produces non-binding instant_estimate regardless of client claim.
   const estimate = calculateQuote(
-    { ...parsed.data, classification: 'instant_estimate' },
+    { ...parsed.data, stockStatus: effectiveStockStatus, classification: 'instant_estimate' },
     activePricing.rules,
   );
 
   return c.json({
     pricingVersionNumber: activePricing.versionNumber,
     estimate,
+    overallStockStatus,
+    inventoryChecks: inventoryChecks.map((ck) => ({
+      plateIndex: ck.plateIndex,
+      plateName: ck.plateName,
+      materialCode: ck.materialCode,
+      colourName: ck.colourName,
+      matchedProductId: ck.matchedProductId,
+      matchedProductName: ck.matchedProductName,
+      estimatedGrams: ck.estimatedGrams,
+      requiredGrams: ck.requiredGrams,
+      aggregatedRequiredGrams: ck.aggregatedRequiredGrams,
+      shortfallGrams: ck.shortfallGrams,
+      status: ck.status,
+      requiresVariantSelection: ck.requiresVariantSelection,
+    })),
   });
 });
 
@@ -335,35 +380,93 @@ publicRoutes.post('/quotes', async (c) => {
 
   const activePricing = await getActivePricingVersion(c.env.DB);
   let estimate: QuoteCalculationResult | null = null;
-  if (
+  let reviewedInputJson: string | null = null;
+  let storedKnownGrams: number | null = data.knownGrams ?? null;
+  let storedKnownMinutes: number | null =
+    data.knownPrintMinutes !== undefined ? Math.round(data.knownPrintMinutes) : null;
+
+  if (data.estimateInput) {
+    const filamentProductIds = data.estimateInput.plates.flatMap((p) =>
+      p.filaments.map((f) => (typeof f.productId === 'number' && f.productId > 0 ? f.productId : null)),
+    );
+    const { overallStockStatus } = await computeInventoryAndPrinterChecks(
+      c.env.DB,
+      data.estimateInput,
+      activePricing.rules,
+      filamentProductIds,
+    );
+    const effectiveStockStatus = resolveEffectiveStockStatus(
+      data.estimateInput.stockStatus,
+      overallStockStatus,
+      data.estimateInput.specialOrders,
+    );
+    const serverInput = {
+      ...data.estimateInput,
+      isRush: data.isRush,
+      stockStatus: effectiveStockStatus,
+      classification: 'instant_estimate' as const,
+    };
+    estimate = calculateQuote(serverInput, activePricing.rules);
+    storedKnownGrams = estimate.totalFilamentGrams > 0 ? estimate.totalFilamentGrams : storedKnownGrams;
+    storedKnownMinutes = estimate.totalPrintMinutes > 0 ? estimate.totalPrintMinutes : storedKnownMinutes;
+    reviewedInputJson = JSON.stringify({
+      input: serverInput,
+      filamentProductIds,
+    });
+  } else if (
     typeof data.knownGrams === 'number' &&
     data.knownGrams > 0 &&
     typeof data.knownPrintMinutes === 'number' &&
     data.knownPrintMinutes > 0
   ) {
     const primaryMaterial = data.materials[0]!;
-    estimate = calculateQuote(
-      {
-        plates: [
-          {
-            name: 'Customer Estimate',
-            copies: data.quantity,
-            quantitiesAlreadyMultiplied: false,
-            printTimeMinutes: data.knownPrintMinutes,
-            filaments: [
-              {
-                materialCode: primaryMaterial.materialCode,
-                colourName: primaryMaterial.colourName || undefined,
-                totalGrams: data.knownGrams,
-              },
-            ],
-          },
-        ],
-        isRush: data.isRush,
-        classification: 'instant_estimate',
-      },
+    const singleInput = {
+      plates: [
+        {
+          name: 'Customer Estimate',
+          copies: data.quantity,
+          quantitiesAlreadyMultiplied: false,
+          printTimeMinutes: data.knownPrintMinutes,
+          filaments: [
+            {
+              materialCode: primaryMaterial.materialCode,
+              colourName: primaryMaterial.colourName || undefined,
+              productId: primaryMaterial.productId ?? null,
+              totalGrams: data.knownGrams,
+            },
+          ],
+        },
+      ],
+      cadDesignHours: 0,
+      finishingHours: 0,
+      isRush: data.isRush,
+      specialOrders: [],
+      discountPercent: 0,
+      discountFixedCents: 0,
+      stockStatus: 'in_stock' as const,
+      classification: 'instant_estimate' as const,
+    };
+    const filamentProductIds = [primaryMaterial.productId ?? null];
+    const { overallStockStatus } = await computeInventoryAndPrinterChecks(
+      c.env.DB,
+      singleInput,
       activePricing.rules,
+      filamentProductIds,
     );
+    const effectiveStockStatus = resolveEffectiveStockStatus(
+      singleInput.stockStatus,
+      overallStockStatus,
+      [],
+    );
+    const serverInput = {
+      ...singleInput,
+      stockStatus: effectiveStockStatus,
+    };
+    estimate = calculateQuote(serverInput, activePricing.rules);
+    reviewedInputJson = JSON.stringify({
+      input: serverInput,
+      filamentProductIds,
+    });
   }
 
   const trackingToken = generateRandomToken(32);
@@ -385,6 +488,7 @@ publicRoutes.post('/quotes', async (c) => {
         quality_requirement, notes, is_rush,
         known_grams, known_print_minutes,
         pricing_version_id, pricing_snapshot_json,
+        reviewed_input_json,
         estimate_json, estimated_total_cents, estimated_deposit_cents,
         ip_rights_confirmed, policy_accepted, consent_recorded_at,
         ip_hash, admin_notes, created_at, updated_at
@@ -396,6 +500,7 @@ publicRoutes.post('/quotes', async (c) => {
         ?13, ?14, ?15,
         ?16, ?17,
         ?18, ?19,
+        ?26,
         ?20, ?21, ?22,
         1, 1, ?23,
         ?24, '', ?23, ?23
@@ -417,8 +522,8 @@ publicRoutes.post('/quotes', async (c) => {
         data.qualityRequirement,
         data.notes ?? '',
         data.isRush ? 1 : 0,
-        data.knownGrams ?? null,
-        data.knownPrintMinutes !== undefined ? Math.round(data.knownPrintMinutes) : null,
+        storedKnownGrams,
+        storedKnownMinutes,
         activePricing.id,
         JSON.stringify(activePricing.rules),
         estimate ? JSON.stringify(estimate) : null,
@@ -427,6 +532,7 @@ publicRoutes.post('/quotes', async (c) => {
         now,
         ipH,
         trackingTokenEnc,
+        reviewedInputJson,
       )
       .run();
 
@@ -451,33 +557,36 @@ publicRoutes.post('/quotes', async (c) => {
     .bind(quoteId, now)
     .run();
 
-  try {
-    const settings = await getBusinessSettings(c.env.DB);
-    await Promise.all([
-      notifyCustomerOrderEvent(c.env, settings, {
-        quoteId,
-        quoteNumber,
-        customerName: data.customerName,
-        customerEmail: data.customerEmail.toLowerCase(),
-        eventType: 'quote_requested',
-        totalCents: estimate?.grandTotalCents ?? null,
-        depositCents: estimate?.depositCents ?? null,
-        balanceCents: estimate?.balanceAtPickupCents ?? null,
-        trackingPath: `/track/${trackingToken}`,
-      }),
-      notifyAdminEvent(c.env, settings, {
-        quoteId,
-        quoteNumber,
-        eventType: 'quote_requested',
-        title: `${data.isRush ? '[RUSH] ' : ''}New Quote Request ${quoteNumber}`,
-        message: `${data.customerName} submitted a ${data.isRush ? 'RUSH ' : ''}request (qty ${data.quantity}${estimate ? `, est. ${formatCad(estimate.grandTotalCents)}` : ', needs slicing'}).`,
-        priority: data.isRush ? 'high' : 'default',
-        tags: data.isRush ? ['rotating_light', 'incoming_envelope'] : ['incoming_envelope'],
-        adminPath: `/admin/quotes?selected=${quoteId}`,
-      }),
-    ]);
-  } catch {
-    // Notifications must never break quote submissions
+  const attachmentsPending = Boolean(data.hasPendingFiles);
+  if (!attachmentsPending) {
+    try {
+      const settings = await getBusinessSettings(c.env.DB);
+      await Promise.all([
+        notifyCustomerOrderEvent(c.env, settings, {
+          quoteId,
+          quoteNumber,
+          customerName: data.customerName,
+          customerEmail: data.customerEmail.toLowerCase(),
+          eventType: 'quote_requested',
+          totalCents: estimate?.grandTotalCents ?? null,
+          depositCents: estimate?.depositCents ?? null,
+          balanceCents: estimate?.balanceAtPickupCents ?? null,
+          trackingPath: `/track/${trackingToken}`,
+        }),
+        notifyAdminEvent(c.env, settings, {
+          quoteId,
+          quoteNumber,
+          eventType: 'quote_requested',
+          title: `${data.isRush ? '[RUSH] ' : ''}New Quote Request ${quoteNumber}`,
+          message: `${data.customerName} submitted a ${data.isRush ? 'RUSH ' : ''}request (qty ${data.quantity}${estimate ? `, est. ${formatCad(estimate.grandTotalCents)}` : ', needs slicing'}).`,
+          priority: data.isRush ? 'high' : 'default',
+          tags: data.isRush ? ['rotating_light', 'incoming_envelope'] : ['incoming_envelope'],
+          adminPath: `/admin/quotes?selected=${quoteId}`,
+        }),
+      ]);
+    } catch {
+      // Notifications must never break quote submissions
+    }
   }
 
   return c.json(
@@ -489,6 +598,7 @@ publicRoutes.post('/quotes', async (c) => {
       customerStatus: toCustomerFriendlyStatus('quote_requested'),
       pricingVersionNumber: activePricing.versionNumber,
       estimate,
+      attachmentsPending,
     },
     201,
   );
@@ -705,6 +815,173 @@ publicRoutes.post('/quotes/:token/files', async (c) => {
     },
     201,
   );
+});
+
+publicRoutes.post('/quotes/:token/finalize', async (c) => {
+  const ipSalt = getRequiredSessionSecret(c.env);
+  const ipH = await hashIp(c.req.raw, ipSalt);
+  const rl = await checkRateLimit(c.env.DB, `quote_finalize:${ipH}`, 20, 3600);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many finalize requests. Please wait a moment.' }, 429);
+  }
+
+  const token = c.req.param('token')?.trim();
+  if (!token || token.length < 24 || token.length > 128) {
+    return c.json({ error: 'Invalid tracking link.' }, 404);
+  }
+
+  let rawBody: Record<string, unknown> = {};
+  try {
+    const parsedJson = await c.req.json();
+    if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
+      rawBody = parsedJson as Record<string, unknown>;
+    }
+  } catch {
+    rawBody = {};
+  }
+
+  const expectedFileCount =
+    typeof rawBody.expectedFileCount === 'number' && Number.isFinite(rawBody.expectedFileCount)
+      ? Math.max(0, Math.floor(rawBody.expectedFileCount))
+      : 0;
+  const proceedWithoutMissingFiles = rawBody.proceedWithoutMissingFiles === true;
+
+  const tokenHash = await sha256Hex(token);
+  const quote = await c.env.DB.prepare(
+    `SELECT id, quote_number, status, customer_name, customer_email,
+            external_model_url, model_description, quantity, is_rush,
+            estimated_total_cents, estimated_deposit_cents
+     FROM quotes WHERE public_token_hash = ?1`,
+  )
+    .bind(tokenHash)
+    .first<{
+      id: number;
+      quote_number: string;
+      status: OrderStatus;
+      customer_name: string;
+      customer_email: string;
+      external_model_url: string | null;
+      model_description: string;
+      quantity: number;
+      is_rush: number;
+      estimated_total_cents: number | null;
+      estimated_deposit_cents: number | null;
+    }>();
+
+  if (!quote) {
+    return c.json({ error: 'Quote request not found.' }, 404);
+  }
+
+  const uploadableStatuses: readonly OrderStatus[] = [
+    'quote_requested',
+    'awaiting_review',
+    'awaiting_slicing',
+  ];
+  if (!uploadableStatuses.includes(quote.status)) {
+    return c.json({ error: 'This quote request can no longer be finalized.' }, 409);
+  }
+
+  const countRow = await c.env.DB.prepare(
+    `SELECT COUNT(*) as cnt FROM quote_files WHERE quote_id = ?1 AND deleted_at IS NULL`,
+  )
+    .bind(quote.id)
+    .first<{ cnt: number }>();
+  const uploadedCount = Number(countRow?.cnt ?? 0);
+
+  if (expectedFileCount > 0 && uploadedCount < expectedFileCount && !proceedWithoutMissingFiles) {
+    return c.json(
+      {
+        error: `Only ${uploadedCount} of ${expectedFileCount} model file(s) finished uploading. Please retry failed uploads or choose to submit without missing files.`,
+        code: 'ATTACHMENTS_INCOMPLETE',
+        uploadedCount,
+        expectedFileCount,
+      },
+      409,
+    );
+  }
+
+  const hasUrl = Boolean(quote.external_model_url?.trim());
+  const hasDesc = Boolean(quote.model_description?.trim());
+  if (uploadedCount === 0 && !hasUrl && !hasDesc) {
+    return c.json(
+      {
+        error: 'At least one uploaded model file, external link, or description is required before finishing this quote request.',
+        code: 'NO_MODEL_CONTENT',
+        uploadedCount,
+      },
+      400,
+    );
+  }
+
+  const existingNotif = await c.env.DB.prepare(
+    `SELECT id FROM notification_logs WHERE quote_id = ?1 AND event_type = 'quote_requested' LIMIT 1`,
+  )
+    .bind(quote.id)
+    .first<{ id: number }>();
+
+  if (existingNotif) {
+    return c.json({
+      ok: true,
+      uploadedCount,
+      notified: false,
+      alreadyNotified: true,
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const balanceCents =
+    quote.estimated_total_cents !== null && quote.estimated_deposit_cents !== null
+      ? Math.max(0, quote.estimated_total_cents - quote.estimated_deposit_cents)
+      : null;
+
+  await c.env.DB.prepare(
+    `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, note, created_at)
+     VALUES (?1, ?2, ?2, 'public', ?3, ?4)`,
+  )
+    .bind(
+      quote.id,
+      quote.status,
+      `Quote submission finalized with ${uploadedCount} attached file(s)${
+        expectedFileCount > uploadedCount ? ` (customer proceeded without ${expectedFileCount - uploadedCount} failed file(s))` : ''
+      }.`,
+      nowIso,
+    )
+    .run();
+
+  try {
+    const settings = await getBusinessSettings(c.env.DB);
+    await Promise.all([
+      notifyCustomerOrderEvent(c.env, settings, {
+        quoteId: quote.id,
+        quoteNumber: quote.quote_number,
+        customerName: quote.customer_name,
+        customerEmail: quote.customer_email,
+        eventType: 'quote_requested',
+        totalCents: quote.estimated_total_cents,
+        depositCents: quote.estimated_deposit_cents,
+        balanceCents,
+        trackingPath: `/track/${token}`,
+      }),
+      notifyAdminEvent(c.env, settings, {
+        quoteId: quote.id,
+        quoteNumber: quote.quote_number,
+        eventType: 'quote_requested',
+        title: `${quote.is_rush === 1 ? '[RUSH] ' : ''}New Quote Request ${quote.quote_number}`,
+        message: `${quote.customer_name} finalized a ${quote.is_rush === 1 ? 'RUSH ' : ''}request (qty ${quote.quantity}, ${uploadedCount} file(s) attached${quote.estimated_total_cents !== null ? `, est. ${formatCad(quote.estimated_total_cents)}` : ', needs slicing'}).`,
+        priority: quote.is_rush === 1 ? 'high' : 'default',
+        tags: quote.is_rush === 1 ? ['rotating_light', 'incoming_envelope'] : ['incoming_envelope'],
+        adminPath: `/admin/quotes?selected=${quote.id}`,
+      }),
+    ]);
+  } catch {
+    // Notifications must never break finalize flow
+  }
+
+  return c.json({
+    ok: true,
+    uploadedCount,
+    notified: true,
+  });
 });
 
 publicRoutes.get('/quotes/:token', async (c) => {

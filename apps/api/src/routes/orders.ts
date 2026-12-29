@@ -36,6 +36,7 @@ import {
   notifyCustomerOrderEvent,
 } from '../lib/notifications.ts';
 import { getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
+import { matchExactCatalogueProduct } from '../lib/stock-matching.ts';
 
 export const orderRoutes = new Hono<HonoEnv>();
 
@@ -228,23 +229,15 @@ async function autoReserveOrderFilament(
       const estG = round1(baseG * multiplier);
       if (estG <= 0) continue;
 
-      let matched = explicitPid ? byId.get(explicitPid) ?? null : null;
-      if (!matched) {
-        const sameMat = products.filter((p) => p.material_code === f.materialCode);
-        const colourLower = (f.colourName ?? '').trim().toLowerCase();
-        if (colourLower) {
-          matched =
-            sameMat.find(
-              (p) =>
-                p.colour_name.toLowerCase() === colourLower ||
-                colourLower.includes(p.colour_name.toLowerCase()),
-            ) ?? null;
-        }
-      }
+      const matched = matchExactCatalogueProduct(products, byId, {
+        explicitProductId: explicitPid,
+        materialCode: f.materialCode,
+        colourName: f.colourName,
+      });
 
       if (!matched) {
         warnings.push(
-          `Could not auto-match catalogue product for ${f.materialCode}${f.colourName ? ` (${f.colourName})` : ''} (${estG} g).`,
+          `Could not match exact catalogue product for ${f.materialCode}${f.colourName ? ` (${f.colourName})` : ''} (${estG} g). Select the exact colour variant before reserving.`,
         );
         continue;
       }
@@ -1098,8 +1091,11 @@ orderRoutes.post('/orders/:id/reserve-filament', async (c) => {
     return c.json({ ok: true, ...result }, 201);
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('INSUFFICIENT_AVAILABLE_FILAMENT')) {
-      return c.json({ error: 'Insufficient available filament on spools to reserve atomically.' }, 409);
+    if (
+      msg.includes('INSUFFICIENT_AVAILABLE_FILAMENT') ||
+      msg.includes('SPOOL_NOT_ACTIVE')
+    ) {
+      return c.json({ error: 'Insufficient available filament on active spools to reserve atomically.' }, 409);
     }
     throw err;
   }

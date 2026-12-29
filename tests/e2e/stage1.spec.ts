@@ -93,9 +93,8 @@ async function run() {
     assert.equal((await page.textContent('#est-total-value'))?.trim(), '$90.00');
     assert.equal((await page.textContent('#est-deposit-value'))?.trim(), '$22.50');
 
-    // Server verify
-    await page.click('button:has-text("Verify Estimate with Server")');
-    await page.waitForSelector('.callout-ok');
+    // Auto server verify (debounced 400ms)
+    await page.waitForSelector('[data-testid="server-verified-status"].callout-ok', { timeout: 10000 });
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'desktop-estimate.png'), fullPage: true });
 
     // Materials & Policies
@@ -108,6 +107,10 @@ async function run() {
     await page.goto(`${BASE_URL}/quote`, { waitUntil: 'networkidle' });
     await page.fill('#quote-url', 'https://makerworld.com/en/models/987654-desk-hook');
     await page.fill('#q-col-1', 'Spruce Green');
+    const optionalDetails = page.locator('#quote-optional-details');
+    if ((await optionalDetails.getAttribute('open')) === null) {
+      await optionalDetails.locator('summary').click();
+    }
     await page.fill('#quote-grams', '100');
     await page.fill('#quote-hours', '4');
     await page.fill('#quote-name', 'Taylor E2E');
@@ -168,6 +171,9 @@ async function run() {
 
     // Review quote on mobile & update status + admin note
     await mPage.goto(`${BASE_URL}/admin/quotes`, { waitUntil: 'networkidle' });
+    await mPage.waitForSelector('.quote-card');
+    await assertNoHorizontalOverflow(mPage, 'mobile /admin/quotes list');
+    await mPage.locator('.quote-card').first().click();
     await mPage.waitForSelector('#admin-quote-status');
     await assertNoHorizontalOverflow(mPage, 'mobile /admin/quotes');
     await mPage.selectOption('#admin-quote-status', 'awaiting_review');
@@ -188,6 +194,8 @@ async function run() {
 
     // Confirm original quote snapshot stayed locked to v1 ($20.00)
     await mPage.goto(`${BASE_URL}/admin/quotes`, { waitUntil: 'networkidle' });
+    await mPage.waitForSelector('.quote-card');
+    await mPage.locator('.quote-card').first().click();
     await mPage.waitForSelector('#admin-detail-est-total');
     assert.equal((await mPage.textContent('#admin-detail-est-total'))?.trim(), '$20.00');
     assert.ok((await mPage.textContent('body'))?.includes('PRICING SNAPSHOT v1'));

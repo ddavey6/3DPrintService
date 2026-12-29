@@ -15,6 +15,7 @@ interface EditableFilament {
   id: number;
   materialCode: string;
   colourName: string;
+  productId?: number;
   grams: string;
 }
 
@@ -29,7 +30,7 @@ interface EditablePlate {
 }
 
 export function EstimatePage() {
-  const { config } = usePublicConfig();
+  const { config, loading: configLoading, isLive, retrying, refreshConfig } = usePublicConfig();
   const { pricing } = config;
   const defaultMaterial = pricing.rules.materials[0]?.code ?? 'PLA_BASIC';
 
@@ -50,16 +51,43 @@ export function EstimatePage() {
   const [isRush, setIsRush] = useState(false);
   const [stockStatus, setStockStatus] = useState<'in_stock' | 'insufficient_stock' | 'special_order'>('in_stock');
   const [catalogue, setCatalogue] = useState<PublicCatalogueItem[]>([]);
+  const [catalogueError, setCatalogueError] = useState<string | null>(null);
   const [serverVerified, setServerVerified] = useState<QuoteCalculationResult | null>(null);
+  const [detectedStockStatus, setDetectedStockStatus] = useState<
+    'in_stock' | 'insufficient_stock' | 'special_order' | null
+  >(null);
   const [verifyError, setVerifyError] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
+  const [advancedMode, setAdvancedMode] = useState(false);
+  const [verifyRetrySeq, setVerifyRetrySeq] = useState(0);
 
-  useEffect(() => {
+  const loadCatalogue = () => {
     api
       .getPublicCatalogue()
-      .then((res) => setCatalogue(res.items))
-      .catch(() => {});
+      .then((res) => {
+        setCatalogue(res.items);
+        setCatalogueError(null);
+      })
+      .catch(() => {
+        setCatalogueError('Live colour stock could not be loaded. Rates still calculate normally.');
+      });
+  };
+
+  useEffect(() => {
+    loadCatalogue();
   }, []);
+
+  // Auto-open Advanced mode if user adds extra plates, extra filaments, or add-on hours
+  useEffect(() => {
+    if (
+      plates.length > 1 ||
+      plates.some((p) => p.filaments.length > 1) ||
+      Number(cadHours) > 0 ||
+      Number(finishingHours) > 0
+    ) {
+      setAdvancedMode(true);
+    }
+  }, [plates, cadHours, finishingHours]);
 
   const calcInput: QuoteCalculationInput = useMemo(
     () => ({
@@ -72,12 +100,16 @@ export function EstimatePage() {
         filaments: p.filaments.map((f) => ({
           materialCode: f.materialCode,
           colourName: f.colourName.trim() || undefined,
+          ...(f.productId ? { productId: f.productId } : {}),
           totalGrams: Math.max(0, Number(f.grams) || 0),
         })),
       })),
       cadDesignHours: Math.max(0, Number(cadHours) || 0),
       finishingHours: Math.max(0, Number(finishingHours) || 0),
       isRush,
+      specialOrders: [],
+      discountPercent: 0,
+      discountFixedCents: 0,
       stockStatus,
       classification: 'instant_estimate',
     }),
@@ -89,10 +121,44 @@ export function EstimatePage() {
     [calcInput, pricing.rules],
   );
 
+  const calcSignature = JSON.stringify(calcInput);
+
+  // Debounced automatic server verification (400 ms) whenever live API is reachable
+  useEffect(() => {
+    if (configLoading || !isLive) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setVerifying(true);
+      setVerifyError(null);
+      api
+        .calculateEstimate(calcInput)
+        .then((res) => {
+          if (cancelled) return;
+          setServerVerified(res.estimate);
+          setDetectedStockStatus(res.overallStockStatus ?? null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setServerVerified(null);
+          setVerifyError(err instanceof Error ? err.message : 'Unable to verify estimate.');
+        })
+        .finally(() => {
+          if (!cancelled) setVerifying(false);
+        });
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calcSignature, configLoading, isLive, verifyRetrySeq]);
+
   const shownEstimate = serverVerified ?? estimate;
 
   const clearServerVerification = () => {
     if (serverVerified) setServerVerified(null);
+    if (detectedStockStatus) setDetectedStockStatus(null);
     if (verifyError) setVerifyError(null);
   };
 
@@ -103,6 +169,7 @@ export function EstimatePage() {
 
   const addPlate = () => {
     clearServerVerification();
+    setAdvancedMode(true);
     const id1 = nextId;
     const id2 = nextId + 1;
     setNextId((n) => n + 2);
@@ -169,25 +236,14 @@ export function EstimatePage() {
     );
   };
 
-  const handleServerVerify = async () => {
-    setVerifying(true);
-    setVerifyError(null);
-    try {
-      const res = await api.calculateEstimate(calcInput);
-      setServerVerified(res.estimate);
-    } catch (err) {
-      setVerifyError(err instanceof Error ? err.message : 'Unable to verify estimate.');
-    } finally {
-      setVerifying(false);
-    }
-  };
-
   const firstPlate = plates[0];
   const firstFil = firstPlate?.filaments[0];
   const prefillParams = new URLSearchParams();
+  prefillParams.set('from', 'estimate');
   if (firstFil) {
     prefillParams.set('material', firstFil.materialCode);
     if (firstFil.colourName) prefillParams.set('colour', firstFil.colourName);
+    if (firstFil.productId) prefillParams.set('productId', String(firstFil.productId));
   }
   if (shownEstimate.totalFilamentGrams > 0) {
     prefillParams.set('grams', String(shownEstimate.totalFilamentGrams));
@@ -196,6 +252,13 @@ export function EstimatePage() {
     prefillParams.set('minutes', String(shownEstimate.totalPrintMinutes));
   }
   if (isRush) prefillParams.set('rush', '1');
+
+  const estimateTransfer = {
+    calcInput: detectedStockStatus
+      ? { ...calcInput, stockStatus: detectedStockStatus }
+      : calcInput,
+    summary: shownEstimate,
+  };
 
   return (
     <div className="stack-lg">
@@ -206,8 +269,49 @@ export function EstimatePage() {
         </p>
       </div>
 
+      {!configLoading && !isLive && (
+        <div className="callout callout-warn row-between small" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <span>Using built-in default rates because live studio pricing could not be reached.</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              void refreshConfig();
+              loadCatalogue();
+            }}
+            disabled={retrying}
+          >
+            {retrying ? 'Retrying...' : 'Retry Live Pricing'}
+          </button>
+        </div>
+      )}
+
+      {catalogueError && (
+        <div className="callout callout-info row-between xsmall" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <span>{catalogueError}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadCatalogue}>
+            Retry Colours
+          </button>
+        </div>
+      )}
+
       <div className="callout callout-warn">
         <strong>Instant Estimate — Not a Binding Quote.</strong> Final pricing is confirmed only after we review and slice your model in Bambu Studio (including supports, purge, and prime tower filament).
+      </div>
+
+      <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+        <p className="xsmall muted">
+          Example values pre-filled (100 g PLA, 4 hrs) — adjust grams &amp; time to match your model.
+        </p>
+        <button
+          id="est-advanced-toggle"
+          type="button"
+          className={`chip${advancedMode ? ' active' : ''}`}
+          aria-expanded={advancedMode}
+          onClick={() => setAdvancedMode((prev) => !prev)}
+        >
+          {advancedMode ? 'Hide Advanced Options' : 'Show Advanced (Multi-Plate / CAD / Finishing)'}
+        </button>
       </div>
 
       <div className="estimate-layout">
@@ -230,19 +334,21 @@ export function EstimatePage() {
                 )}
               </div>
 
-              <div className="grid-3">
-                <div className="field">
-                  <label htmlFor={`plate-copies-${plate.id}`}>Copies</label>
-                  <input
-                    id={`plate-copies-${plate.id}`}
-                    className="input mono"
-                    type="number"
-                    min="1"
-                    max="500"
-                    value={plate.copies}
-                    onChange={(e) => updatePlate(plate.id, { copies: e.target.value })}
-                  />
-                </div>
+              <div className={advancedMode ? 'grid-3' : 'grid-2'}>
+                {advancedMode && (
+                  <div className="field">
+                    <label htmlFor={`plate-copies-${plate.id}`}>Copies</label>
+                    <input
+                      id={`plate-copies-${plate.id}`}
+                      className="input mono"
+                      type="number"
+                      min="1"
+                      max="500"
+                      value={plate.copies}
+                      onChange={(e) => updatePlate(plate.id, { copies: e.target.value })}
+                    />
+                  </div>
+                )}
                 <div className="field">
                   <label htmlFor={`plate-hours-${plate.id}`}>Print Hours</label>
                   <input
@@ -270,16 +376,18 @@ export function EstimatePage() {
                 </div>
               </div>
 
-              <label className="checkbox-row xsmall muted" style={{ minHeight: 'auto', padding: 0 }}>
-                <input
-                  type="checkbox"
-                  checked={plate.quantitiesAlreadyMultiplied}
-                  onChange={(e) =>
-                    updatePlate(plate.id, { quantitiesAlreadyMultiplied: e.target.checked })
-                  }
-                />
-                <span>Entered grams and time already include all copies on this plate (do not multiply again)</span>
-              </label>
+              {advancedMode && (
+                <label className="checkbox-row xsmall muted" style={{ minHeight: 'auto', padding: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={plate.quantitiesAlreadyMultiplied}
+                    onChange={(e) =>
+                      updatePlate(plate.id, { quantitiesAlreadyMultiplied: e.target.checked })
+                    }
+                  />
+                  <span>Entered grams and time already include all copies on this plate (do not multiply again)</span>
+                </label>
+              )}
 
               {plate.filaments.map((fil) => (
                 <div key={fil.id} className="filament-row">
@@ -290,7 +398,10 @@ export function EstimatePage() {
                       className="select"
                       value={fil.materialCode}
                       onChange={(e) =>
-                        updateFilament(plate.id, fil.id, { materialCode: e.target.value })
+                        updateFilament(plate.id, fil.id, {
+                          materialCode: e.target.value,
+                          productId: undefined,
+                        })
                       }
                     >
                       {pricing.rules.materials.map((m) => (
@@ -312,12 +423,15 @@ export function EstimatePage() {
                       value={fil.colourName}
                       onChange={(e) => {
                         const val = e.target.value;
-                        updateFilament(plate.id, fil.id, { colourName: val });
                         const match = catalogue.find(
                           (c) =>
                             c.materialCode === fil.materialCode &&
                             `${c.colourName}`.toLowerCase() === val.trim().toLowerCase(),
                         );
+                        updateFilament(plate.id, fil.id, {
+                          colourName: val,
+                          productId: match ? match.id : undefined,
+                        });
                         if (match) {
                           setStockStatus(
                             match.availabilityStatus === 'special_order'
@@ -383,68 +497,72 @@ export function EstimatePage() {
             </div>
           ))}
 
-          <div className="row">
-            <button type="button" className="btn btn-secondary btn-sm" onClick={addPlate}>
-              + Add Another Build Plate
-            </button>
-          </div>
+          {advancedMode && (
+            <div className="row">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={addPlate}>
+                + Add Another Build Plate
+              </button>
+            </div>
+          )}
 
           <div className="panel stack">
-            <h3>Options &amp; Additional Services</h3>
-            <div className="grid-3 align-end">
-              <div className="field">
-                <label htmlFor="est-cad-hours">
-                  CAD Design (hrs) · {formatCad(pricing.rules.cadDesignHourlyCents)}/hr
-                </label>
-                <input
-                  id="est-cad-hours"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  step="0.25"
-                  value={cadHours}
-                  onChange={(e) => {
-                    clearServerVerification();
-                    setCadHours(e.target.value);
-                  }}
-                />
+            <h3>{advancedMode ? 'Options & Additional Services' : 'Turnaround Option'}</h3>
+            {advancedMode && (
+              <div className="grid-3 align-end">
+                <div className="field">
+                  <label htmlFor="est-cad-hours">
+                    CAD Design (hrs) · {formatCad(pricing.rules.cadDesignHourlyCents)}/hr
+                  </label>
+                  <input
+                    id="est-cad-hours"
+                    className="input mono"
+                    type="number"
+                    min="0"
+                    step="0.25"
+                    value={cadHours}
+                    onChange={(e) => {
+                      clearServerVerification();
+                      setCadHours(e.target.value);
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="est-fin-hours">
+                    Finishing / Assembly (hrs) · {formatCad(pricing.rules.finishingHourlyCents)}/hr
+                  </label>
+                  <input
+                    id="est-fin-hours"
+                    className="input mono"
+                    type="number"
+                    min="0"
+                    step="0.25"
+                    value={finishingHours}
+                    onChange={(e) => {
+                      clearServerVerification();
+                      setFinishingHours(e.target.value);
+                    }}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="est-stock">Expected Availability</label>
+                  <select
+                    id="est-stock"
+                    className="select"
+                    value={stockStatus}
+                    onChange={(e) => {
+                      clearServerVerification();
+                      setStockStatus(
+                        e.target.value as 'in_stock' | 'insufficient_stock' | 'special_order',
+                      );
+                    }}
+                  >
+                    <option value="in_stock">In stock (standard)</option>
+                    <option value="insufficient_stock">Limited / restock needed</option>
+                    <option value="special_order">Special-order colour</option>
+                  </select>
+                </div>
               </div>
-              <div className="field">
-                <label htmlFor="est-fin-hours">
-                  Finishing / Assembly (hrs) · {formatCad(pricing.rules.finishingHourlyCents)}/hr
-                </label>
-                <input
-                  id="est-fin-hours"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  step="0.25"
-                  value={finishingHours}
-                  onChange={(e) => {
-                    clearServerVerification();
-                    setFinishingHours(e.target.value);
-                  }}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="est-stock">Expected Availability</label>
-                <select
-                  id="est-stock"
-                  className="select"
-                  value={stockStatus}
-                  onChange={(e) => {
-                    clearServerVerification();
-                    setStockStatus(
-                      e.target.value as 'in_stock' | 'insufficient_stock' | 'special_order',
-                    );
-                  }}
-                >
-                  <option value="in_stock">In stock (standard)</option>
-                  <option value="insufficient_stock">Limited / restock needed</option>
-                  <option value="special_order">Special-order colour</option>
-                </select>
-              </div>
-            </div>
+            )}
 
             <label className="checkbox-row">
               <input
@@ -549,28 +667,53 @@ export function EstimatePage() {
             <p className="xsmall soft">Applicable taxes (if any) are confirmed on your reviewed quote.</p>
           )}
 
-          {serverVerified && (
-            <div className="callout callout-ok xsmall">Server-verified against Pricing v{pricing.versionNumber}.</div>
+          {verifying && (
+            <div className="callout callout-info xsmall" data-testid="server-verified-status">
+              Verifying against live Pricing v{pricing.versionNumber}...
+            </div>
           )}
-          {verifyError && <div className="callout callout-danger xsmall">{verifyError}</div>}
+          {!verifying && serverVerified && (
+            <div className="callout callout-ok xsmall" data-testid="server-verified-status">
+              Server-verified against Pricing v{pricing.versionNumber}.
+              {detectedStockStatus && detectedStockStatus !== 'in_stock'
+                ? ` Live stock check: ${detectedStockStatus.replace(/_/g, ' ')}.`
+                : ''}
+            </div>
+          )}
+          {!verifying && verifyError && (
+            <div className="callout callout-danger xsmall row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+              <span>{verifyError}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setVerifyRetrySeq((n) => n + 1)}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!verifying && !serverVerified && !verifyError && !configLoading && !isLive && (
+            <div className="xsmall soft" data-testid="server-verified-status">
+              Calculated locally using built-in rates (offline).
+            </div>
+          )}
 
           <div className="stack-sm" style={{ marginTop: '12px' }}>
             <Link
               to={`/quote?${prefillParams.toString()}`}
+              state={{ estimateTransfer }}
+              onClick={() => {
+                try {
+                  sessionStorage.setItem('cv3dp_pending_estimate', JSON.stringify(estimateTransfer));
+                } catch {
+                  // Ignore storage quota / privacy mode failures
+                }
+              }}
               className="btn btn-primary"
               style={{ width: '100%' }}
             >
               Continue to Quote Request
             </Link>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={handleServerVerify}
-              disabled={verifying}
-              style={{ width: '100%' }}
-            >
-              {verifying ? 'Verifying...' : 'Verify Estimate with Server'}
-            </button>
           </div>
 
           <p className="xsmall soft" style={{ marginTop: '8px' }}>

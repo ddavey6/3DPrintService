@@ -1,19 +1,53 @@
+import { formatCad } from '@cv3dp/core';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 
 export function PoliciesPage() {
   const { config } = usePublicConfig();
+  const { pricing, business } = config;
 
   return (
     <div className="stack-lg" style={{ maxWidth: '800px', margin: '0 auto' }}>
       <div className="section-header" style={{ marginBottom: 0 }}>
         <h1>Policies &amp; Terms</h1>
         <p className="muted">
-          Clear, configurable policies for {config.business.businessName} ({config.business.publicPickupArea}).
+          Clear, configurable policies for {business.businessName} ({business.publicPickupArea}).
         </p>
       </div>
 
+      <section className="panel stack-sm" aria-label="At a glance studio rules">
+        <h2>At a Glance — Plain-English Studio Rules</h2>
+        <div className="grid-2" style={{ gap: '12px' }}>
+          <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
+            <strong className="small">Free Quotes &amp; Review</strong>
+            <span className="xsmall muted">Every request is manually sliced in Bambu Studio before any price becomes binding.</span>
+          </div>
+          <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
+            <strong className="small">Local Pickup Only (No Shipping)</strong>
+            <span className="xsmall muted">Free pickup in {business.publicPickupArea}. Street address is shared only after deposit and inspection.</span>
+          </div>
+          <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
+            <strong className="small">Simple Deposits</strong>
+            <span className="xsmall muted">
+              Standard prints: {pricing.rules.standardDepositPercent}% or {formatCad(pricing.rules.standardDepositMinCents)} (whichever is greater). Special-order filament: {pricing.rules.specialOrderDepositPercent}% or procurement cost. Rush: {pricing.rules.rushDepositPercent}%.
+            </span>
+          </div>
+          <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
+            <strong className="small">BC Cancellation Rights</strong>
+            <span className="xsmall muted">Cancel for a refund before printing or special-order filament purchase begins (BC consumer rules apply).</span>
+          </div>
+          <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
+            <strong className="small">{business.pickupDeadlineDays}-Day Pickup Window</strong>
+            <span className="xsmall muted">Completed orders are held for {business.pickupDeadlineDays} days unless we arrange an extension together.</span>
+          </div>
+          <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
+            <strong className="small">Private Files</strong>
+            <span className="xsmall muted">Uploaded models stay private and are automatically purged after the retention window.</span>
+          </div>
+        </div>
+      </section>
+
       <div className="stack">
-        {config.business.policies.map((policy) => (
+        {business.policies.map((policy) => (
           <article key={policy.slug} className="policy-item" id={policy.slug}>
             <h2>{policy.title}</h2>
             <p>{policy.content}</p>

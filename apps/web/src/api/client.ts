@@ -265,13 +265,16 @@ export interface InventoryCheckLine {
   matchedProductId: number | null;
   matchedProductName: string | null;
   estimatedGrams: number;
+  lineRequiredGrams?: number;
   requiredGrams: number;
+  aggregatedRequiredGrams?: number;
   availableGrams: number;
   shortfallGrams: number;
   nominalWeightG: number;
   retailPriceCadCents: number | null;
   suggestedSpoolsToOrder: number;
   status: 'in_stock' | 'insufficient_stock' | 'special_order';
+  requiresVariantSelection?: boolean;
 }
 
 export interface PrinterCompatibilityResult {
@@ -678,6 +681,7 @@ export interface AdminQuoteDetail {
     note: string;
     createdAt: string;
   }>;
+  estimatedProfitability?: EstimatedJobProfitabilityResult | null;
 }
 
 export interface AdminPricingResponse {
@@ -915,10 +919,12 @@ export const api = {
     );
   },
   calculateEstimate: (input: QuoteCalculationInput) =>
-    apiRequest<{ pricingVersionNumber: number; estimate: QuoteCalculationResult }>(
-      '/api/public/estimate',
-      { method: 'POST', body: JSON.stringify(input) },
-    ),
+    apiRequest<{
+      pricingVersionNumber: number;
+      estimate: QuoteCalculationResult;
+      overallStockStatus?: 'in_stock' | 'insufficient_stock' | 'special_order';
+      inventoryChecks?: InventoryCheckLine[];
+    }>('/api/public/estimate', { method: 'POST', body: JSON.stringify(input) }),
   submitQuote: (payload: Record<string, unknown>) =>
     apiRequest<{
       quoteNumber: string;
@@ -928,7 +934,21 @@ export const api = {
       customerStatus: CustomerFriendlyStatus;
       pricingVersionNumber: number;
       estimate: QuoteCalculationResult | null;
+      attachmentsPending?: boolean;
     }>('/api/public/quotes', { method: 'POST', body: JSON.stringify(payload) }),
+  finalizeQuoteSubmission: (
+    trackingToken: string,
+    payload: { expectedFileCount?: number; proceedWithoutMissingFiles?: boolean },
+  ) =>
+    apiRequest<{
+      ok: boolean;
+      uploadedCount: number;
+      notified: boolean;
+      alreadyNotified?: boolean;
+    }>(`/api/public/quotes/${encodeURIComponent(trackingToken)}/finalize`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getTrackedQuote: (token: string) =>
     apiRequest<TrackedQuoteResponse>(`/api/public/quotes/${encodeURIComponent(token)}`),
 
@@ -1185,6 +1205,7 @@ export const api = {
       inventoryChecks: InventoryCheckLine[];
       overallStockStatus: 'in_stock' | 'insufficient_stock' | 'special_order';
       printerCompatibility: PrinterCompatibilityResult[];
+      estimatedProfitability?: EstimatedJobProfitabilityResult | null;
     }>(`/api/admin/quotes/${quoteId}/recalculate`, {
       method: 'POST',
       body: JSON.stringify(body),
@@ -1209,6 +1230,9 @@ export const api = {
       approvedAt: string;
       quoteExpiresAt: string;
       approvedQuote: QuoteCalculationResult & { publicNote?: string };
+      overallStockStatus?: 'in_stock' | 'insufficient_stock' | 'special_order';
+      inventoryChecks?: InventoryCheckLine[];
+      estimatedProfitability?: EstimatedJobProfitabilityResult | null;
     }>(`/api/admin/quotes/${quoteId}/approve`, {
       method: 'POST',
       body: JSON.stringify(body),

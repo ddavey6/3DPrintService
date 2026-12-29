@@ -1,17 +1,20 @@
-import { Suspense, lazy, useEffect, useState, type DragEvent, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState, type DragEvent, type FormEvent } from 'react';
 import {
   AVAILABILITY_LABELS,
   MAX_FILES_PER_QUOTE,
   MAX_UPLOAD_BYTES,
   formatCad,
+  formatDuration,
   validateUploadedModelFile,
   type ModelDimensions,
+  type QuoteCalculationInput,
   type QuoteCalculationResult,
 } from '@cv3dp/core';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { api, type PublicCatalogueItem } from '../api/client.ts';
 import { ColourSwatch } from '../components/ColourSwatch.tsx';
 import { IconExternal, IconUpload } from '../components/Icons.tsx';
+import { TurnstileWidget } from '../components/TurnstileWidget.tsx';
 import { usePublicConfig } from '../context/ConfigContext.tsx';
 
 const ModelPreview3D = lazy(() => import('../components/ModelPreview3D.tsx'));
@@ -23,11 +26,28 @@ interface MaterialRow {
   productId?: number;
 }
 
+type FileUploadState = 'pending' | 'uploading' | 'uploaded' | 'failed';
+
 interface PendingUploadFile {
   id: number;
   file: File;
   fileKind: string;
   dimensions: ModelDimensions | null;
+  uploadState: FileUploadState;
+  uploadError?: string;
+  uploadedFilename?: string;
+}
+
+interface EstimateTransferPayload {
+  calcInput: QuoteCalculationInput;
+  summary: QuoteCalculationResult;
+}
+
+interface DraftQuoteRecord {
+  quoteNumber: string;
+  trackingPath: string;
+  trackingToken: string;
+  estimate: QuoteCalculationResult | null;
 }
 
 function formatFileSize(bytes: number): string {
@@ -36,22 +56,92 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function readInitialEstimateTransfer(
+  locationState: unknown,
+  fromEstimateQuery: boolean,
+): EstimateTransferPayload | null {
+  if (
+    locationState &&
+    typeof locationState === 'object' &&
+    'estimateTransfer' in locationState
+  ) {
+    const candidate = (locationState as { estimateTransfer?: EstimateTransferPayload }).estimateTransfer;
+    if (candidate?.calcInput?.plates?.length && candidate?.summary) {
+      return candidate;
+    }
+  }
+  if (!fromEstimateQuery) return null;
+  try {
+    const raw = sessionStorage.getItem('cv3dp_pending_estimate');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EstimateTransferPayload;
+    if (parsed?.calcInput?.plates?.length && parsed?.summary) {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed session storage
+  }
+  return null;
+}
+
+function extractMaterialRowsFromTransfer(transfer: EstimateTransferPayload): MaterialRow[] {
+  const seen = new Set<string>();
+  const rows: MaterialRow[] = [];
+  let seq = 1;
+  for (const plate of transfer.calcInput.plates) {
+    for (const f of plate.filaments) {
+      const key = `${f.materialCode}::${f.productId ?? ''}::${(f.colourName ?? '').trim().toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push({
+        id: seq++,
+        materialCode: f.materialCode,
+        colourName: f.colourName ?? '',
+        ...(f.productId ? { productId: f.productId } : {}),
+      });
+    }
+  }
+  return rows;
+}
+
 export function QuoteRequestPage() {
-  const { config } = usePublicConfig();
+  const { config, loading: configLoading, isLive, retrying, refreshConfig } = usePublicConfig();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const materials = config.pricing.rules.materials;
+
+  const [initialTransfer] = useState<EstimateTransferPayload | null>(() =>
+    readInitialEstimateTransfer(location.state, searchParams.get('from') === 'estimate'),
+  );
+  const [transferredEstimate, setTransferredEstimate] = useState<EstimateTransferPayload | null>(
+    initialTransfer,
+  );
+
   const initialMat = searchParams.get('material') || materials[0]?.code || 'PLA_BASIC';
   const initialColour = searchParams.get('colour') || '';
   const initialProductId = Number(searchParams.get('productId') || '0') || undefined;
-  const initialGrams = searchParams.get('grams') || '';
-  const initialMins = Number(searchParams.get('minutes') || '0');
-  const initialRush = searchParams.get('rush') === '1';
+  const initialGrams = initialTransfer
+    ? String(initialTransfer.summary.totalFilamentGrams)
+    : searchParams.get('grams') || '';
+  const initialMins = initialTransfer
+    ? Math.round(initialTransfer.summary.totalPrintMinutes)
+    : Number(searchParams.get('minutes') || '0');
+  const initialRush = initialTransfer
+    ? Boolean(initialTransfer.calcInput.isRush)
+    : searchParams.get('rush') === '1';
+
+  const initialMatRows = initialTransfer
+    ? extractMaterialRowsFromTransfer(initialTransfer)
+    : [{ id: 1, materialCode: initialMat, colourName: initialColour, productId: initialProductId }];
 
   const [catalogue, setCatalogue] = useState<PublicCatalogueItem[]>([]);
-  const [nextId, setNextId] = useState(2);
-  const [matRows, setMatRows] = useState<MaterialRow[]>([
-    { id: 1, materialCode: initialMat, colourName: initialColour, productId: initialProductId },
-  ]);
+  const [catalogueError, setCatalogueError] = useState<string | null>(null);
+  const [nextId, setNextId] = useState(initialMatRows.length + 1);
+  const [matRows, setMatRows] = useState<MaterialRow[]>(
+    initialMatRows.length > 0
+      ? initialMatRows
+      : [{ id: 1, materialCode: initialMat, colourName: initialColour, productId: initialProductId }],
+  );
 
   // Stage 3 model file uploads & lazy 3D preview
   const [selectedFiles, setSelectedFiles] = useState<PendingUploadFile[]>([]);
@@ -60,6 +150,11 @@ export function QuoteRequestPage() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [createdDraftQuote, setCreatedDraftQuote] = useState<DraftQuoteRecord | null>(null);
+
+  // P0-3 Turnstile state
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
 
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -79,6 +174,9 @@ export function QuoteRequestPage() {
   const [knownMinutes, setKnownMinutes] = useState(
     initialMins > 0 ? String(initialMins % 60) : '',
   );
+  const [optionalOpen, setOptionalOpen] = useState(() =>
+    Boolean(initialTransfer || searchParams.get('grams') || searchParams.get('minutes')),
+  );
   const [ipRightsConfirmed, setIpRightsConfirmed] = useState(false);
   const [policyAccepted, setPolicyAccepted] = useState(false);
 
@@ -97,15 +195,34 @@ export function QuoteRequestPage() {
   const maxFiles = config.features.maxFilesPerQuote ?? MAX_FILES_PER_QUOTE;
   const maxBytes = config.features.maxUploadBytes ?? MAX_UPLOAD_BYTES;
   const uploadsEnabled = config.features.directFileUploadsEnabled;
+  const turnstileActive = Boolean(
+    config.features.turnstileEnabled && config.features.turnstileSiteKey,
+  );
 
-  useEffect(() => {
+  const loadCatalogue = useCallback(() => {
     api
       .getPublicCatalogue()
-      .then((res) => setCatalogue(res.items))
+      .then((res) => {
+        setCatalogue(res.items);
+        setCatalogueError(null);
+      })
       .catch(() => {
-        // Non-blocking: customer can still type any preferred colour manually.
+        setCatalogueError('Live colour stock could not be loaded. You can still type your preferred colour below.');
       });
   }, []);
+
+  useEffect(() => {
+    loadCatalogue();
+  }, [loadCatalogue]);
+
+  const clearImportedEstimate = () => {
+    setTransferredEstimate(null);
+    try {
+      sessionStorage.removeItem('cv3dp_pending_estimate');
+    } catch {
+      // Ignore storage failures
+    }
+  };
 
   const addIncomingFiles = async (fileList: FileList | File[]) => {
     setFileError(null);
@@ -137,6 +254,7 @@ export function QuoteRequestPage() {
         file,
         fileKind: check.fileKind,
         dimensions: null,
+        uploadState: 'pending',
       });
     }
 
@@ -182,11 +300,75 @@ export function QuoteRequestPage() {
     setMatRows((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev));
   };
 
+  const uploadAndFinalize = async (
+    draft: DraftQuoteRecord,
+    currentFiles: PendingUploadFile[],
+  ) => {
+    const working = currentFiles.map((f) => ({ ...f }));
+    let anyFailed = false;
+
+    for (let i = 0; i < working.length; i++) {
+      const item = working[i]!;
+      if (item.uploadState === 'uploaded') continue;
+
+      working[i] = { ...item, uploadState: 'uploading', uploadError: undefined };
+      setSelectedFiles([...working]);
+      setUploadStatus(`Uploading file ${i + 1} of ${working.length}: ${item.file.name}...`);
+
+      try {
+        const up = await api.uploadQuoteFile(draft.trackingToken, item.file, item.dimensions);
+        working[i] = {
+          ...item,
+          uploadState: 'uploaded',
+          uploadedFilename: up.file.originalFilename,
+          uploadError: undefined,
+        };
+      } catch (upErr) {
+        anyFailed = true;
+        working[i] = {
+          ...item,
+          uploadState: 'failed',
+          uploadError: upErr instanceof Error ? upErr.message : 'Upload failed',
+        };
+      }
+      setSelectedFiles([...working]);
+    }
+
+    if (anyFailed) {
+      setUploadStatus(null);
+      setError('One or more model files failed to upload. Your draft quote is saved — retry failed uploads below (no duplicate quote will be created).');
+      return;
+    }
+
+    setUploadStatus('Finalizing your quote request...');
+    await api.finalizeQuoteSubmission(draft.trackingToken, {
+      expectedFileCount: working.length,
+    });
+
+    clearImportedEstimate();
+    setUploadStatus(null);
+    setCreatedDraftQuote(null);
+    setSubmitted({
+      ...draft,
+      uploadedFilenames: working.map((f) => f.uploadedFilename ?? f.file.name),
+      uploadWarnings: [],
+    });
+    setSelectedFiles([]);
+    setActiveFileId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    setSubmitting(true);
     setError(null);
     setUploadStatus(null);
+
+    if (turnstileActive && !turnstileToken && !createdDraftQuote) {
+      setError('Please complete the spam protection check before submitting.');
+      return;
+    }
+
+    setSubmitting(true);
 
     const gramsVal = knownGrams.trim() ? Number(knownGrams) : undefined;
     const totalMins =
@@ -195,61 +377,129 @@ export function QuoteRequestPage() {
         : undefined;
 
     try {
-      const res = await api.submitQuote({
-        customerName,
-        customerEmail,
-        customerPhone,
-        externalModelUrl,
-        modelDescription,
-        hasPendingFiles: selectedFiles.length > 0,
-        materials: matRows.map((r) => ({
-          materialCode: r.materialCode,
-          colourName: r.colourName,
-          ...(r.productId ? { productId: r.productId } : {}),
-        })),
-        quantity: Math.max(1, Math.floor(Number(quantity) || 1)),
-        dimensionsScale,
-        intendedUse,
-        qualityRequirement,
-        notes,
-        isRush,
-        knownGrams: gramsVal && gramsVal > 0 ? gramsVal : undefined,
-        knownPrintMinutes: totalMins && totalMins > 0 ? totalMins : undefined,
-        ipRightsConfirmed,
-        policyAccepted,
-      });
+      let draft = createdDraftQuote;
+      const hasFiles = selectedFiles.length > 0;
 
-      const uploadedFilenames: string[] = [];
-      const uploadWarnings: string[] = [];
-      for (let i = 0; i < selectedFiles.length; i++) {
-        const item = selectedFiles[i]!;
-        setUploadStatus(`Uploading file ${i + 1} of ${selectedFiles.length}: ${item.file.name}...`);
-        try {
-          const up = await api.uploadQuoteFile(res.trackingToken, item.file, item.dimensions);
-          uploadedFilenames.push(up.file.originalFilename);
-        } catch (upErr) {
-          uploadWarnings.push(
-            `${item.file.name}: ${upErr instanceof Error ? upErr.message : 'Upload failed'}`,
-          );
+      if (!draft) {
+        const res = await api.submitQuote({
+          customerName,
+          customerEmail,
+          customerPhone,
+          externalModelUrl,
+          modelDescription,
+          hasPendingFiles: hasFiles,
+          materials: matRows.map((r) => ({
+            materialCode: r.materialCode,
+            colourName: r.colourName,
+            ...(r.productId ? { productId: r.productId } : {}),
+          })),
+          quantity: Math.max(1, Math.floor(Number(quantity) || 1)),
+          dimensionsScale,
+          intendedUse,
+          qualityRequirement,
+          notes,
+          isRush,
+          knownGrams: gramsVal && gramsVal > 0 ? gramsVal : undefined,
+          knownPrintMinutes: totalMins && totalMins > 0 ? totalMins : undefined,
+          ...(transferredEstimate
+            ? {
+                estimateInput: {
+                  ...transferredEstimate.calcInput,
+                  isRush,
+                },
+              }
+            : {}),
+          ipRightsConfirmed,
+          policyAccepted,
+          turnstileToken,
+        });
+
+        draft = {
+          quoteNumber: res.quoteNumber,
+          trackingPath: res.trackingPath,
+          trackingToken: res.trackingToken,
+          estimate: res.estimate,
+        };
+
+        if (!hasFiles) {
+          clearImportedEstimate();
+          setSubmitted({
+            ...draft,
+            uploadedFilenames: [],
+            uploadWarnings: [],
+          });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
         }
+
+        setCreatedDraftQuote(draft);
       }
 
+      await uploadAndFinalize(draft, selectedFiles);
+    } catch (err) {
+      setUploadStatus(null);
+      setError(err instanceof Error ? err.message : 'Unable to submit quote request.');
+      if (turnstileActive && !createdDraftQuote) {
+        setTurnstileResetNonce((n) => n + 1);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleRetryFailedUploads = async () => {
+    if (!createdDraftQuote) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await uploadAndFinalize(createdDraftQuote, selectedFiles);
+    } catch (err) {
+      setUploadStatus(null);
+      setError(err instanceof Error ? err.message : 'Unable to finalize quote request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleProceedWithoutFailed = async () => {
+    if (!createdDraftQuote) return;
+    setSubmitting(true);
+    setError(null);
+    setUploadStatus('Finalizing quote request without failed file(s)...');
+    try {
+      await api.finalizeQuoteSubmission(createdDraftQuote.trackingToken, {
+        expectedFileCount: selectedFiles.length,
+        proceedWithoutMissingFiles: true,
+      });
+      const uploadedFilenames = selectedFiles
+        .filter((f) => f.uploadState === 'uploaded')
+        .map((f) => f.uploadedFilename ?? f.file.name);
+      const uploadWarnings = selectedFiles
+        .filter((f) => f.uploadState !== 'uploaded')
+        .map((f) => `${f.file.name}: ${f.uploadError ?? 'Skipped after upload error'}`);
+      clearImportedEstimate();
       setUploadStatus(null);
       setSubmitted({
-        ...res,
+        ...createdDraftQuote,
         uploadedFilenames,
         uploadWarnings,
       });
+      setCreatedDraftQuote(null);
       setSelectedFiles([]);
       setActiveFileId(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setUploadStatus(null);
-      setError(err instanceof Error ? err.message : 'Unable to submit quote request.');
+      setError(err instanceof Error ? err.message : 'Unable to finalize quote request.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const failedFiles = selectedFiles.filter((f) => f.uploadState === 'failed');
+  const uploadedFilesCount = selectedFiles.filter((f) => f.uploadState === 'uploaded').length;
+  const canProceedWithoutFailed =
+    uploadedFilesCount > 0 || Boolean(externalModelUrl.trim()) || Boolean(modelDescription.trim());
 
   const activePreviewFile = selectedFiles.find((f) => f.id === activeFileId) ?? null;
   const activeSwatch = matRows[0]?.productId
@@ -362,6 +612,66 @@ export function QuoteRequestPage() {
         </p>
       </div>
 
+      {!configLoading && !isLive && (
+        <div className="callout callout-warn row-between small" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <span>Live studio connection unavailable — default rates are shown and direct uploads may be paused.</span>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              void refreshConfig();
+              loadCatalogue();
+            }}
+            disabled={retrying}
+          >
+            {retrying ? 'Retrying...' : 'Retry Connection'}
+          </button>
+        </div>
+      )}
+
+      {catalogueError && (
+        <div className="callout callout-info row-between xsmall" style={{ gap: '8px', flexWrap: 'wrap' }}>
+          <span>{catalogueError}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={loadCatalogue}>
+            Retry Colours
+          </button>
+        </div>
+      )}
+
+      {transferredEstimate && (
+        <div id="imported-estimate-card" className="panel-subtle stack-sm">
+          <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+            <div>
+              <strong className="small">Imported Estimate Breakdown (Non-Binding)</strong>
+              <div className="xsmall muted">
+                {transferredEstimate.calcInput.plates.length} plate(s) ·{' '}
+                {transferredEstimate.summary.totalFilamentGrams} g ·{' '}
+                {formatDuration(transferredEstimate.summary.totalPrintMinutes)} · Est.{' '}
+                <span className="mono">{formatCad(transferredEstimate.summary.grandTotalCents)}</span>{' '}
+                (deposit <span className="mono">{formatCad(transferredEstimate.summary.depositCents)}</span>)
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={clearImportedEstimate}
+            >
+              Clear
+            </button>
+          </div>
+          <div className="xsmall muted">
+            {transferredEstimate.calcInput.plates.map((p, idx) => (
+              <div key={idx}>
+                <strong>{p.name || `Plate ${idx + 1}`}</strong> (×{p.copies ?? 1}):{' '}
+                {p.filaments
+                  .map((f) => `${f.materialCode.replace(/_/g, ' ')}${f.colourName ? ` (${f.colourName})` : ''} ${f.totalGrams ?? 0}g`)
+                  .join(', ')}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="callout callout-info">
         <strong>Need a model?</strong> Browse popular libraries below, download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here — or simply paste the model link.
         <div className="repo-links">
@@ -437,6 +747,17 @@ export function QuoteRequestPage() {
                             ? ` · ${item.dimensions.xMm}×${item.dimensions.yMm}×${item.dimensions.zMm} mm`
                             : ''}
                         </span>
+                        {item.uploadState === 'uploaded' && (
+                          <span className="badge badge-ok" style={{ alignSelf: 'flex-start' }}>Uploaded</span>
+                        )}
+                        {item.uploadState === 'uploading' && (
+                          <span className="badge badge-accent" style={{ alignSelf: 'flex-start' }}>Uploading...</span>
+                        )}
+                        {item.uploadState === 'failed' && (
+                          <span className="xsmall" style={{ color: 'var(--color-danger-ink)' }}>
+                            Upload failed: {item.uploadError || 'Please retry'}
+                          </span>
+                        )}
                       </div>
                       <div className="row" style={{ gap: '6px' }}>
                         {selectedFiles.length > 1 && (
@@ -448,13 +769,16 @@ export function QuoteRequestPage() {
                             {activeFileId === item.id ? 'Previewing' : 'Preview 3D'}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => removeFile(item.id)}
-                        >
-                          Remove
-                        </button>
+                        {item.uploadState !== 'uploaded' && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => removeFile(item.id)}
+                            disabled={submitting}
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -620,6 +944,54 @@ export function QuoteRequestPage() {
                     )}
                   </div>
                 )}
+
+                {(() => {
+                  const inStockSwatches = matchingColours
+                    .filter((c) => c.availabilityStatus === 'in_stock' || c.availabilityStatus === 'limited_stock')
+                    .slice(0, 12);
+                  if (inStockSwatches.length === 0) return null;
+                  return (
+                    <div className="stack-sm" style={{ gap: '6px' }}>
+                      <span className="xsmall muted" style={{ fontWeight: 600 }}>
+                        Quick pick stocked colours:
+                      </span>
+                      <div className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
+                        {inStockSwatches.map((sw) => {
+                          const isSelected = row.productId === sw.id;
+                          return (
+                            <button
+                              key={sw.id}
+                              type="button"
+                              className={`chip${isSelected ? ' active' : ''}`}
+                              style={{ gap: '6px', padding: '4px 10px' }}
+                              onClick={() =>
+                                updateRow(row.id, {
+                                  productId: sw.id,
+                                  colourName: `${sw.manufacturer} ${sw.colourName}`,
+                                })
+                              }
+                            >
+                              <ColourSwatch hex={sw.swatchHex} hexes={sw.swatchHexes} size={14} />
+                              <span>{sw.colourName}</span>
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          className={`chip${!row.productId && row.colourName === 'Not sure — please recommend' ? ' active' : ''}`}
+                          onClick={() =>
+                            updateRow(row.id, {
+                              productId: undefined,
+                              colourName: 'Not sure — please recommend',
+                            })
+                          }
+                        >
+                          Not sure — recommend
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -629,7 +1001,7 @@ export function QuoteRequestPage() {
             </button>
           </div>
 
-          <div className="grid-3">
+          <div className="grid-2">
             <div className="field">
               <label htmlFor="quote-qty">Quantity</label>
               <input
@@ -640,17 +1012,6 @@ export function QuoteRequestPage() {
                 max="500"
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="quote-dims">Size / Scale (optional)</label>
-              <input
-                id="quote-dims"
-                className="input"
-                type="text"
-                placeholder="e.g. 100% or 120mm"
-                value={dimensionsScale}
-                onChange={(e) => setDimensionsScale(e.target.value)}
               />
             </div>
             <div className="field">
@@ -673,89 +1034,113 @@ export function QuoteRequestPage() {
             </div>
           </div>
 
-          <div className="grid-2">
-            <div className="field">
-              <label htmlFor="quote-use">Intended Use (optional)</label>
-              <input
-                id="quote-use"
-                className="input"
-                type="text"
-                placeholder="e.g. Indoor shelf hook, outdoor mount"
-                value={intendedUse}
-                onChange={(e) => setIntendedUse(e.target.value)}
-              />
-            </div>
-            <label className="checkbox-row" style={{ alignSelf: 'end' }}>
-              <input
-                id="quote-rush"
-                type="checkbox"
-                checked={isRush}
-                onChange={(e) => setIsRush(e.target.checked)}
-              />
-              <span>
-                Rush order (+{config.pricing.rules.rushSurchargePercent}% surcharge)
-              </span>
-            </label>
-          </div>
-
-          <div className="panel-subtle stack-sm">
-            <div className="small" style={{ fontWeight: 600 }}>
-              Optional: Known Slicer Values (for a preliminary estimate)
-            </div>
-            <div className="grid-3">
-              <div className="field">
-                <label htmlFor="quote-grams">Grams</label>
-                <input
-                  id="quote-grams"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="Optional (g)"
-                  value={knownGrams}
-                  onChange={(e) => setKnownGrams(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="quote-hours">Print Hours</label>
-                <input
-                  id="quote-hours"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  step="1"
-                  placeholder="0"
-                  value={knownHours}
-                  onChange={(e) => setKnownHours(e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="quote-minutes">Print Minutes</label>
-                <input
-                  id="quote-minutes"
-                  className="input mono"
-                  type="number"
-                  min="0"
-                  max="59"
-                  step="1"
-                  placeholder="0"
-                  value={knownMinutes}
-                  onChange={(e) => setKnownMinutes(e.target.value)}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor="quote-notes">Additional Notes (optional)</label>
-            <textarea
-              id="quote-notes"
-              className="textarea"
-              placeholder="Deadlines, matching tolerances, colour alternatives, or special instructions."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+          <label className="checkbox-row">
+            <input
+              id="quote-rush"
+              type="checkbox"
+              checked={isRush}
+              onChange={(e) => setIsRush(e.target.checked)}
             />
-          </div>
+            <span>
+              Rush order (+{config.pricing.rules.rushSurchargePercent}% surcharge)
+            </span>
+          </label>
+
+          <details
+            id="quote-optional-details"
+            className="panel-subtle stack-sm"
+            open={optionalOpen}
+            onToggle={(e) => setOptionalOpen(e.currentTarget.open)}
+          >
+            <summary className="small" style={{ fontWeight: 600, cursor: 'pointer' }}>
+              Optional project details &amp; known slicer stats
+            </summary>
+            <div className="stack" style={{ marginTop: '12px' }}>
+              <div className="grid-2">
+                <div className="field">
+                  <label htmlFor="quote-dims">Size / Scale (optional)</label>
+                  <input
+                    id="quote-dims"
+                    className="input"
+                    type="text"
+                    placeholder="e.g. 100% or 120mm"
+                    value={dimensionsScale}
+                    onChange={(e) => setDimensionsScale(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="quote-use">Intended Use (optional)</label>
+                  <input
+                    id="quote-use"
+                    className="input"
+                    type="text"
+                    placeholder="e.g. Indoor shelf hook, outdoor mount"
+                    value={intendedUse}
+                    onChange={(e) => setIntendedUse(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="stack-sm">
+                <div className="xsmall muted" style={{ fontWeight: 600 }}>
+                  Known Slicer Values (for a preliminary estimate)
+                </div>
+                <div className="grid-3">
+                  <div className="field">
+                    <label htmlFor="quote-grams">Grams</label>
+                    <input
+                      id="quote-grams"
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="Optional (g)"
+                      value={knownGrams}
+                      onChange={(e) => setKnownGrams(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="quote-hours">Print Hours</label>
+                    <input
+                      id="quote-hours"
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="0"
+                      value={knownHours}
+                      onChange={(e) => setKnownHours(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="quote-minutes">Print Minutes</label>
+                    <input
+                      id="quote-minutes"
+                      className="input mono"
+                      type="number"
+                      min="0"
+                      max="59"
+                      step="1"
+                      placeholder="0"
+                      value={knownMinutes}
+                      onChange={(e) => setKnownMinutes(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="field">
+                <label htmlFor="quote-notes">Additional Notes (optional)</label>
+                <textarea
+                  id="quote-notes"
+                  className="textarea"
+                  placeholder="Deadlines, matching tolerances, colour alternatives, or special instructions."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
+            </div>
+          </details>
         </div>
 
         <div className="panel panel-lg stack">
@@ -834,8 +1219,54 @@ export function QuoteRequestPage() {
             </label>
           </div>
 
+          <TurnstileWidget
+            enabled={config.features.turnstileEnabled}
+            siteKey={config.features.turnstileSiteKey}
+            onTokenChange={setTurnstileToken}
+            resetNonce={turnstileResetNonce}
+          />
+
           {uploadStatus && <div className="callout callout-info small">{uploadStatus}</div>}
-          {error && <div className="callout callout-danger">{error}</div>}
+          {error && <div className="callout callout-danger small">{error}</div>}
+
+          {createdDraftQuote && failedFiles.length > 0 && (
+            <div id="upload-failure-recovery" className="callout callout-warn stack-sm">
+              <div className="small">
+                <strong>
+                  Draft quote <span className="mono">{createdDraftQuote.quoteNumber}</span> saved — {failedFiles.length} file(s) did not finish uploading:
+                </strong>
+              </div>
+              <ul className="xsmall" style={{ margin: '0 0 0 18px' }}>
+                {failedFiles.map((f) => (
+                  <li key={f.id}>
+                    <span className="mono">{f.file.name}</span>: {f.uploadError || 'Upload failed'}
+                  </li>
+                ))}
+              </ul>
+              <div className="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  id="retry-failed-uploads-btn"
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleRetryFailedUploads()}
+                  disabled={submitting}
+                >
+                  {submitting ? 'Retrying...' : 'Retry Failed Uploads'}
+                </button>
+                {canProceedWithoutFailed && (
+                  <button
+                    id="proceed-without-failed-btn"
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void handleProceedWithoutFailed()}
+                    disabled={submitting}
+                  >
+                    Submit Without Failed File(s)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div>
             <button
@@ -844,7 +1275,12 @@ export function QuoteRequestPage() {
               className="btn btn-primary"
               disabled={submitting}
             >
-              {uploadStatus || (submitting ? 'Submitting Request...' : 'Submit Free Quote Request')}
+              {uploadStatus ||
+                (submitting
+                  ? 'Submitting Request...'
+                  : createdDraftQuote && failedFiles.length > 0
+                    ? 'Retry Upload & Finish Request'
+                    : 'Submit Free Quote Request')}
             </button>
           </div>
         </div>

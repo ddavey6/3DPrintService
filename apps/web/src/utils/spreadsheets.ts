@@ -1,7 +1,5 @@
 import { sanitizeSpreadsheetCell } from '@cv3dp/core';
-import Papa from 'papaparse';
-import readXlsxFile from 'read-excel-file/browser';
-import writeXlsxFile, { type Row } from 'write-excel-file/browser';
+import type { Row } from 'write-excel-file/browser';
 
 export type SpreadsheetRow = Record<string, unknown>;
 
@@ -44,7 +42,10 @@ export const CATALOGUE_IMPORT_HEADERS = [
 export async function parseSpreadsheetFile(file: File): Promise<SpreadsheetRow[]> {
   const name = file.name.toLowerCase();
   if (name.endsWith('.csv') || file.type === 'text/csv') {
-    const text = await file.text();
+    const [{ default: Papa }, text] = await Promise.all([
+      import('papaparse'),
+      file.text(),
+    ]);
     const parsed = Papa.parse<Record<string, unknown>>(text, {
       header: true,
       skipEmptyLines: true,
@@ -57,6 +58,7 @@ export async function parseSpreadsheetFile(file: File): Promise<SpreadsheetRow[]
   }
 
   if (name.endsWith('.xlsx')) {
+    const { default: readXlsxFile } = await import('read-excel-file/browser');
     const sheets = await readXlsxFile(file);
     const rows = sheets[0]?.data ?? [];
     if (rows.length < 2) return [];
@@ -94,7 +96,12 @@ function triggerDownload(blob: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-export function downloadCsv(filename: string, headers: readonly string[], rows: SpreadsheetRow[]) {
+export async function downloadCsv(
+  filename: string,
+  headers: readonly string[],
+  rows: SpreadsheetRow[],
+) {
+  const { default: Papa } = await import('papaparse');
   const safeRows = rows.map((r) => {
     const out: SpreadsheetRow = {};
     for (const h of headers) {
@@ -112,6 +119,7 @@ export async function downloadXlsx(
   headers: readonly string[],
   rows: SpreadsheetRow[],
 ) {
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
   const sheetData: Row[] = [
     headers.map((h) => ({ value: String(sanitizeSpreadsheetCell(h)), fontWeight: 'bold' as const })),
     ...rows.map((r) =>
@@ -134,6 +142,7 @@ export interface MultiSheetExportDef {
 }
 
 export async function downloadMultiSheetXlsx(filename: string, sheets: MultiSheetExportDef[]) {
+  const { default: writeXlsxFile } = await import('write-excel-file/browser');
   const payload = sheets.map((s) => {
     const data: Row[] = [
       s.headers.map((h) => ({ value: String(sanitizeSpreadsheetCell(h)), fontWeight: 'bold' as const })),

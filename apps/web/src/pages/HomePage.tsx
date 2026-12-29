@@ -28,11 +28,11 @@ export function HomePage() {
             <h1>Custom 3D Printing for the Comox Valley</h1>
             <p className="hero-lead">{business.tagline}</p>
             <div className="hero-actions">
-              <Link to="/estimate" className="btn btn-primary">
-                Get an Instant Estimate
+              <Link to="/quote" className="btn btn-primary">
+                Get a Free Quote
               </Link>
-              <Link to="/quote" className="btn btn-secondary">
-                Request a Quote
+              <Link to="/estimate" className="btn btn-secondary">
+                Calculate an Estimate
               </Link>
               <Link to="/track" className="btn btn-ghost">
                 Track Order
@@ -46,7 +46,7 @@ export function HomePage() {
               </span>
               <span className="trust-item">
                 <IconClock size={16} />
-                {pricing.rules.inStockMinDays}–{pricing.rules.inStockMaxDays} business days
+                Est. {pricing.rules.inStockMinDays}–{pricing.rules.inStockMaxDays} bus. days (in-stock, queue permitting)
               </span>
               <span className="trust-item">
                 <IconShield size={16} />

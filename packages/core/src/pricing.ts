@@ -13,6 +13,7 @@ export interface FilamentBreakdown {
 export interface QuoteFilamentItem {
   materialCode: string;
   colourName?: string;
+  productId?: number | null;
   totalGrams?: number;
   breakdown?: Partial<FilamentBreakdown>;
 }

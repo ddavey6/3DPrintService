@@ -1,6 +1,6 @@
 # Launch Checklist — Comox Valley 3D Printing
 
-Plain-English checklist for taking your website live **only when you explicitly approve**. Right now everything runs locally with **\$0 spent**, and **Davey Family Homeschool** has not been touched.
+Plain-English checklist for taking your website live **only when you explicitly approve**. Password-protected **Staging** (`cv3dp-api-staging`) is live with **\$0 spent**, **Production** (`cv3dp-api-prod`) is still inactive, and **Davey Family Homeschool** has not been touched.
 
 ## 1. Zero-Billing & Account Safety Check
 - [ ] Keep **Davey Family Homeschool** completely separate — never reuse its Worker, D1 database, Turnstile widget, or secrets.
@@ -18,10 +18,13 @@ Plain-English checklist for taking your website live **only when you explicitly 
 - [ ] **Policies page copy:** Review deposits, cancellations/refunds (BC BPCPA), 14-day local pickup deadline, and prohibited safety-critical parts in **Admin → Settings**.
 
 ## 3. Staging Setup (Recommended First Live Test — Free)
-- [ ] Approve creating isolated D1 database `cv3dp-db-staging` and Worker `cv3dp-api-staging` (see [DEPLOYMENT.md](DEPLOYMENT.md)).
-- [ ] Create free Cloudflare Turnstile widget for the staging hostname.
-- [ ] Set Wrangler secrets for staging: `SESSION_SECRET` (random 32+ chars), `ADMIN_BOOTSTRAP_EMAIL`, `ADMIN_BOOTSTRAP_PASSWORD` (12+ chars), `TURNSTILE_SECRET_KEY`, `GOOGLE_DRIVE_*`, `BREVO_*`, `NTFY_TOPIC`.
-- [ ] Run migrations `0001`–`0007` on `cv3dp-db-staging` and deploy `cv3dp-api-staging`.
+- [x] Approve creating isolated D1 database `cv3dp-db-staging` and Worker `cv3dp-api-staging` (see [DEPLOYMENT.md](DEPLOYMENT.md)).
+- [ ] Create free Cloudflare Turnstile widget for the staging hostname and set `TURNSTILE_SECRET_KEY`.
+- [x] Set core staging secrets: `SESSION_SECRET`, `SITE_ACCESS_PASSWORD`, `ADMIN_BOOTSTRAP_EMAIL`, `GOOGLE_DRIVE_*`, and bootstrap owner admin account directly in Cloudflare Dashboard (temporary `ADMIN_BOOTSTRAP_PASSWORD` removed).
+- [ ] Set optional free staging notification secrets: `BREVO_*` (285/day soft-cap) and `NTFY_TOPIC`.
+- [x] Run migrations `0001`–`0007` on `cv3dp-db-staging` and deploy `cv3dp-api-staging` (`run_worker_first = true`, `preview_urls = false`).
+- [ ] Import real filament spools into **Admin → Inventory** (replacing test/empty stock).
+- [ ] Calibrate quote workbench with a real Bambu Studio X2D `.gcode.3mf` export and slicing screenshot.
 - [ ] Smoke-test from your **iPhone** (quote submission, `.stl` preview, admin workbench, e-Transfer deposit, pickup release, email + `ntfy` alert, backup export/verify).
 
 ## 4. Production Launch (After Staging Passes & You Approve)

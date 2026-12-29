@@ -35,6 +35,10 @@ import {
   getBusinessSettings,
   writeAuditLog,
 } from '../lib/seed.ts';
+import {
+  computeInventoryAndPrinterChecks,
+  computeQuoteEstimatedProfitability,
+} from '../lib/stock-matching.ts';
 import { backupRoutes } from './backup.ts';
 import { bambuAdminRoutes } from './bambu.ts';
 import { financeRoutes } from './finance.ts';
@@ -708,6 +712,42 @@ adminRoutes.get('/quotes/:id', async (c) => {
     if (decrypted) customerTrackingPath = `/track/${decrypted}`;
   }
 
+  const pricingSnapshot = JSON.parse(String(row.pricing_snapshot_json)) as PricingRules;
+  const estimateObj = row.estimate_json
+    ? (JSON.parse(String(row.estimate_json)) as QuoteCalculationResult)
+    : null;
+  const reviewedInputObj = row.reviewed_input_json
+    ? (JSON.parse(String(row.reviewed_input_json)) as {
+        input?: Parameters<typeof computeInventoryAndPrinterChecks>[1];
+        filamentProductIds?: Array<number | null>;
+      })
+    : null;
+  const approvedQuoteObj = row.approved_quote_json
+    ? (JSON.parse(String(row.approved_quote_json)) as QuoteCalculationResult)
+    : null;
+
+  const profitBasis = approvedQuoteObj ?? estimateObj;
+  let estimatedProfitability: Awaited<ReturnType<typeof computeQuoteEstimatedProfitability>> | null = null;
+  if (profitBasis && profitBasis.grandTotalCents > 0) {
+    const checks = reviewedInputObj?.input
+      ? (
+          await computeInventoryAndPrinterChecks(
+            c.env.DB,
+            reviewedInputObj.input,
+            pricingSnapshot,
+            reviewedInputObj.filamentProductIds,
+          )
+        ).inventoryChecks
+      : [];
+    estimatedProfitability = await computeQuoteEstimatedProfitability(
+      c.env.DB,
+      profitBasis,
+      reviewedInputObj?.input ?? null,
+      checks,
+      typeof row.assigned_printer_id === 'number' ? row.assigned_printer_id : null,
+    );
+  }
+
   return c.json({
     quote: {
       id: row.id,
@@ -731,10 +771,10 @@ adminRoutes.get('/quotes/:id', async (c) => {
       knownPrintMinutes: row.known_print_minutes,
       pricingVersionId: row.pricing_version_id,
       pricingVersionNumber: row.pricing_version_number,
-      pricingSnapshot: JSON.parse(String(row.pricing_snapshot_json)) as PricingRules,
-      estimate: row.estimate_json ? (JSON.parse(String(row.estimate_json)) as QuoteCalculationResult) : null,
-      reviewedInput: row.reviewed_input_json ? JSON.parse(String(row.reviewed_input_json)) : null,
-      approvedQuote: row.approved_quote_json ? JSON.parse(String(row.approved_quote_json)) : null,
+      pricingSnapshot,
+      estimate: estimateObj,
+      reviewedInput: reviewedInputObj,
+      approvedQuote: approvedQuoteObj,
       approvedAt: row.approved_at ?? null,
       quoteExpiresAt: row.quote_expires_at ?? null,
       acceptedAt: row.accepted_at ?? null,
@@ -747,6 +787,7 @@ adminRoutes.get('/quotes/:id', async (c) => {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     },
+    estimatedProfitability,
     files: (filesRes.results ?? []).map((f) => ({
       id: f.id,
       originalFilename: f.original_filename,

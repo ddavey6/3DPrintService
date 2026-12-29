@@ -162,10 +162,19 @@ export function AdminSettingsPage() {
         <p className="small muted">Configure brand details, private pickup address, Interac e-Transfer instructions, and policies.</p>
       </div>
 
+      <nav className="section-jump-pills" aria-label="Settings sections">
+        <a href="#settings-brand" className="chip">Brand &amp; Contact</a>
+        <a href="#settings-private" className="chip">Private Details</a>
+        <a href="#settings-policies" className="chip">Policies</a>
+        <a href="#notifications-settings-card" className="chip">Notifications</a>
+        <a href="#finance-settings-panel" className="chip">Finance</a>
+        <a href="#backup-security-panel" className="chip">Backup &amp; Security</a>
+      </nav>
+
       {message && <div className="callout callout-ok small">{message}</div>}
       {error && <div className="callout callout-danger small">{error}</div>}
 
-      <div className="panel stack">
+      <div id="settings-brand" className="panel stack">
         <h2>Public Brand &amp; Contact</h2>
         <div className="grid-2">
           <div className="field">
@@ -233,7 +242,7 @@ export function AdminSettingsPage() {
         </div>
       </div>
 
-      <div className="panel stack">
+      <div id="settings-private" className="panel stack">
         <h2>Private Owner-Only Details</h2>
         <div className="callout callout-warn xsmall">
           These fields are <strong>never</strong> returned by the public API (<code>/api/public/config</code>).
@@ -270,7 +279,7 @@ export function AdminSettingsPage() {
         </div>
       </div>
 
-      <div className="panel stack">
+      <div id="settings-policies" className="panel stack">
         <h2>Customer Policies</h2>
         {settings.policies.map((pol, idx) => (
           <div key={pol.slug} className="field" style={{ paddingTop: idx > 0 ? '12px' : 0, borderTop: idx > 0 ? '1px solid var(--color-border)' : 'none' }}>
