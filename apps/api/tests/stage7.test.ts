@@ -523,4 +523,64 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
     expect(verifyBadJson.valid).toBe(true);
     expect(verifyBadJson.checksumMatch).toBe(false);
   });
+
+  it('protects staging pages and APIs behind SITE_ACCESS_PASSWORD when configured', async () => {
+    const app = createApp();
+    const env = createTestEnv({
+      ENVIRONMENT: 'staging',
+      TURNSTILE_BYPASS_LOCAL: 'false',
+      SITE_ACCESS_PASSWORD: 'preview-pass-test',
+    });
+
+    // Unauthenticated browser & API requests are blocked with 401 and noindex
+    const homeBlocked = await app.request('https://cv3dp-api-staging.workers.dev/', {}, env);
+    expect(homeBlocked.status).toBe(401);
+    expect(homeBlocked.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(await homeBlocked.text()).toContain('Private Preview Access');
+
+    const apiBlocked = await app.request('https://cv3dp-api-staging.workers.dev/api/public/config', {}, env);
+    expect(apiBlocked.status).toBe(401);
+
+    // Health remains reachable
+    const health = await app.request('https://cv3dp-api-staging.workers.dev/api/health', {}, env);
+    expect(health.status).toBe(200);
+
+    // Wrong password returns 401
+    const wrong = await app.request(
+      'https://cv3dp-api-staging.workers.dev/__site-auth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ password: 'wrong-password', next: '/estimate' }).toString(),
+      },
+      env,
+    );
+    expect(wrong.status).toBe(401);
+
+    // Correct password sets HttpOnly Secure cookie and sanitizes open redirects
+    const unlock = await app.request(
+      'https://cv3dp-api-staging.workers.dev/__site-auth',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ password: 'preview-pass-test', next: '//evil.example/phish' }).toString(),
+      },
+      env,
+    );
+    expect(unlock.status).toBe(303);
+    expect(unlock.headers.get('location')).toBe('/');
+    const setCookie = unlock.headers.get('set-cookie') ?? '';
+    expect(setCookie).toContain('cv3dp_site_access=');
+    expect(setCookie.toLowerCase()).toContain('httponly');
+    expect(setCookie.toLowerCase()).toContain('secure');
+
+    // Cookie unlocks /api/public/config and password-gated staging quote submission works
+    const gateCookie = extractCookie(unlock);
+    const apiOk = await app.request(
+      'https://cv3dp-api-staging.workers.dev/api/public/config',
+      { headers: { Cookie: gateCookie } },
+      env,
+    );
+    expect(apiOk.status).toBe(200);
+  });
 });

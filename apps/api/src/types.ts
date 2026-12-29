@@ -7,6 +7,7 @@ export interface Env {
   TURNSTILE_SECRET_KEY?: string;
   TURNSTILE_BYPASS_LOCAL?: string;
   SESSION_SECRET?: string;
+  SITE_ACCESS_PASSWORD?: string;
   ADMIN_BOOTSTRAP_EMAIL?: string;
   ADMIN_BOOTSTRAP_PASSWORD?: string;
   GOOGLE_DRIVE_CLIENT_ID?: string;

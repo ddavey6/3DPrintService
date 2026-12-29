@@ -11,8 +11,17 @@ export async function verifyTurnstileToken(
   remoteIp: string,
   env: Env,
 ): Promise<TurnstileVerificationResult> {
-  // Explicit local-only bypass: never active in staging or production.
+  // Explicit local-only bypass: never active in un-gated staging or production.
   if (env.ENVIRONMENT === 'local' && env.TURNSTILE_BYPASS_LOCAL === 'true') {
+    return { success: true, bypassed: true };
+  }
+
+  // Password-gated staging preview bypass when Turnstile keys have not yet been configured.
+  if (
+    env.ENVIRONMENT === 'staging' &&
+    Boolean(env.SITE_ACCESS_PASSWORD?.trim()) &&
+    !env.TURNSTILE_SECRET_KEY?.trim()
+  ) {
     return { success: true, bypassed: true };
   }
 

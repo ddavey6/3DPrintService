@@ -1,11 +1,14 @@
 import { Hono } from 'hono';
 import type { HonoEnv } from './types.ts';
+import { siteAccessGateMiddleware } from './lib/site-gate.ts';
 import { publicRoutes } from './routes/public.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { bambuSyncRoutes } from './routes/bambu.ts';
 
 export function createApp(): Hono<HonoEnv> {
   const app = new Hono<HonoEnv>();
+
+  app.use('*', siteAccessGateMiddleware);
 
   app.use('/api/*', async (c, next) => {
     await next();
