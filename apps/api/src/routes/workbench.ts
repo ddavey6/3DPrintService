@@ -1,6 +1,7 @@
 import {
   ORDER_STATUS_LABELS,
   adminQuoteApproveSchema,
+  adminQuoteBreakdownToggleSchema,
   adminQuoteRecalculateSchema,
   calculateQuote,
   canTransitionOrderStatus,
@@ -492,6 +493,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     ...result,
     stockStatus: effectiveStockStatus,
     publicNote: parsed.data.publicNote ?? '',
+    showFilamentBreakdown: Boolean(parsed.data.showFilamentBreakdown),
     pricingVersionNumber: quote.pricing_version_number,
   };
 
@@ -557,6 +559,8 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       pricingVersionNumber: quote.pricing_version_number,
       approvedTotalCents: result.grandTotalCents,
       approvedDepositCents: result.depositCents,
+      manualAdjustmentCents: result.manualAdjustmentCents,
+      showFilamentBreakdown: approvedPayload.showFilamentBreakdown,
       effectiveStockStatus,
       expiresAt: expiresAtIso,
     },
@@ -604,5 +608,64 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     inventoryChecks,
     overallStockStatus,
     estimatedProfitability,
+  });
+});
+
+workbenchRoutes.patch('/quotes/:id/breakdown-visibility', async (c) => {
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: 'Invalid quote ID.' }, 400);
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const parsed = adminQuoteBreakdownToggleSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ error: 'Invalid breakdown visibility setting.' }, 400);
+  }
+
+  const quote = await c.env.DB.prepare(
+    `SELECT id, quote_number, approved_quote_json FROM quotes WHERE id = ?1`,
+  )
+    .bind(id)
+    .first<{ id: number; quote_number: string; approved_quote_json: string | null }>();
+
+  if (!quote) {
+    return c.json({ error: 'Quote not found.' }, 404);
+  }
+  if (!quote.approved_quote_json) {
+    return c.json({ error: 'Approve the quote first before sharing a filament breakdown.' }, 400);
+  }
+
+  const approvedObj = JSON.parse(quote.approved_quote_json) as Record<string, unknown>;
+  approvedObj.showFilamentBreakdown = parsed.data.showFilamentBreakdown;
+  const nowIso = new Date().toISOString();
+  const user = c.get('adminUser')!;
+
+  await c.env.DB.prepare(
+    `UPDATE quotes SET approved_quote_json = ?1, updated_at = ?2 WHERE id = ?3`,
+  )
+    .bind(JSON.stringify(approvedObj), nowIso, id)
+    .run();
+
+  await writeAuditLog(c.env.DB, {
+    actorType: 'admin',
+    actorId: user.id,
+    action: 'quote_breakdown_visibility_updated',
+    entityType: 'quote',
+    entityId: quote.quote_number,
+    details: { showFilamentBreakdown: parsed.data.showFilamentBreakdown },
+  });
+
+  return c.json({
+    ok: true,
+    id,
+    showFilamentBreakdown: parsed.data.showFilamentBreakdown,
+    approvedQuote: approvedObj,
   });
 });

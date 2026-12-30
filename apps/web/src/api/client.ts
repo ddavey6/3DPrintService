@@ -405,7 +405,7 @@ export interface AdminOrderDetail {
     pricingVersionNumber: number;
     assignedPrinterId: number | null;
     printerName: string | null;
-    approvedQuote: (QuoteCalculationResult & { publicNote?: string }) | null;
+    approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
     bcSupplyDate: string | null;
     acceptedAt: string | null;
     depositConfirmedAt: string | null;
@@ -519,7 +519,7 @@ export interface TrackedQuoteResponse {
   isRush: boolean;
   pricingVersionNumber: number;
   estimate: QuoteCalculationResult | null;
-  approvedQuote: (QuoteCalculationResult & { publicNote?: string }) | null;
+  approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
   approvedAt: string | null;
   quoteExpiresAt: string | null;
   acceptedAt: string | null;
@@ -650,7 +650,7 @@ export interface AdminQuoteDetail {
     pricingSnapshot: PricingRules;
     estimate: QuoteCalculationResult | null;
     reviewedInput: { input: QuoteCalculationInput; filamentProductIds?: Array<number | null> } | null;
-    approvedQuote: (QuoteCalculationResult & { publicNote?: string }) | null;
+    approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
     approvedAt: string | null;
     quoteExpiresAt: string | null;
     acceptedAt: string | null;
@@ -1218,6 +1218,7 @@ export const api = {
       filamentProductIds?: Array<number | null>;
       expiryDays?: number;
       publicNote?: string;
+      showFilamentBreakdown?: boolean;
       allowProcurementExceedsTotal?: boolean;
     },
   ) =>
@@ -1229,13 +1230,23 @@ export const api = {
       statusLabel: string;
       approvedAt: string;
       quoteExpiresAt: string;
-      approvedQuote: QuoteCalculationResult & { publicNote?: string };
+      approvedQuote: QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean };
       overallStockStatus?: 'in_stock' | 'insufficient_stock' | 'special_order';
       inventoryChecks?: InventoryCheckLine[];
       estimatedProfitability?: EstimatedJobProfitabilityResult | null;
     }>(`/api/admin/quotes/${quoteId}/approve`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  setQuoteBreakdownVisibility: (quoteId: number, showFilamentBreakdown: boolean) =>
+    apiRequest<{
+      ok: boolean;
+      id: number;
+      showFilamentBreakdown: boolean;
+      approvedQuote: QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean };
+    }>(`/api/admin/quotes/${quoteId}/breakdown-visibility`, {
+      method: 'PATCH',
+      body: JSON.stringify({ showFilamentBreakdown }),
     }),
 
   // Stage 4: Orders, Interac e-Transfer Payments, Privacy-Gated Pickup & Notifications

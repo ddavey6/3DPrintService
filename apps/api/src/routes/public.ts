@@ -1185,6 +1185,30 @@ publicRoutes.get('/quotes/:token', async (c) => {
     }
   }
 
+  const rawEstimateParsed = row.estimate_json
+    ? (JSON.parse(row.estimate_json) as QuoteCalculationResult)
+    : null;
+  const publicEstimate = rawEstimateParsed
+    ? {
+        ...rawEstimateParsed,
+        filamentLines: [],
+        inventoryReserveByMaterial: [],
+      }
+    : null;
+
+  const showBreakdown = Boolean(
+    approvedQuoteParsed &&
+      (approvedQuoteParsed as { showFilamentBreakdown?: boolean }).showFilamentBreakdown === true,
+  );
+  const publicApprovedQuote = approvedQuoteParsed
+    ? {
+        ...approvedQuoteParsed,
+        showFilamentBreakdown: showBreakdown,
+        filamentLines: showBreakdown ? approvedQuoteParsed.filamentLines ?? [] : [],
+        inventoryReserveByMaterial: [],
+      }
+    : null;
+
   return c.json({
     quoteNumber: row.quote_number,
     status: row.status,
@@ -1201,8 +1225,8 @@ publicRoutes.get('/quotes/:token', async (c) => {
     qualityRequirement: row.quality_requirement,
     isRush: row.is_rush === 1,
     pricingVersionNumber: row.pricing_version_number,
-    estimate: row.estimate_json ? (JSON.parse(row.estimate_json) as QuoteCalculationResult) : null,
-    approvedQuote: approvedQuoteParsed,
+    estimate: publicEstimate,
+    approvedQuote: publicApprovedQuote,
     approvedAt: row.approved_at,
     quoteExpiresAt: row.quote_expires_at,
     acceptedAt: row.accepted_at,

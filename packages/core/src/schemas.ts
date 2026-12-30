@@ -167,6 +167,8 @@ export const quoteCalculationInputSchema = z.object({
   specialOrders: z.array(specialOrderItemSchema).max(20).default([]),
   discountPercent: z.number().min(0).max(100).default(0),
   discountFixedCents: z.number().int().min(0).max(10000000).default(0),
+  manualAdjustmentCents: z.number().int().min(-10000000).max(10000000).default(0),
+  manualAdjustmentReason: z.string().trim().max(300).optional().default(''),
   stockStatus: z.enum(['in_stock', 'insufficient_stock', 'special_order']).default('in_stock'),
   classification: z.enum(['instant_estimate', 'reviewed_quote', 'confirmed_order']).default('instant_estimate'),
 });
@@ -338,7 +340,12 @@ export const adminQuoteApproveSchema = z.object({
   filamentProductIds: z.array(z.number().int().positive().nullable()).max(100).optional(),
   expiryDays: z.number().int().min(1).max(60).optional().default(14),
   publicNote: z.string().max(1000).optional().default(''),
+  showFilamentBreakdown: z.boolean().optional().default(false),
   allowProcurementExceedsTotal: z.boolean().optional().default(false),
+});
+
+export const adminQuoteBreakdownToggleSchema = z.object({
+  showFilamentBreakdown: z.boolean(),
 });
 
 export const publicQuoteAcceptSchema = z.object({
