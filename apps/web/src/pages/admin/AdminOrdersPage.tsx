@@ -24,6 +24,7 @@ import {
 } from '../../api/client.ts';
 import { ColourSwatch } from '../../components/ColourSwatch.tsx';
 import { IconClock, IconExternal, IconLayers, IconMapPin, IconSpool } from '../../components/Icons.tsx';
+import { formatCustomerFilamentBreakdownText } from '../../utils/filamentBreakdownText.ts';
 
 const ORDER_VIEWS: Array<{ key: string; label: string }> = [
   { key: 'active', label: 'Active' },
@@ -97,6 +98,8 @@ export function AdminOrdersPage() {
   const [labourTask, setLabourTask] = useState<LabourTaskType>('finishing');
   const [labourMinutes, setLabourMinutes] = useState('15');
   const [loggingLabour, setLoggingLabour] = useState(false);
+  const [togglingBreakdown, setTogglingBreakdown] = useState(false);
+  const [copiedBreakdown, setCopiedBreakdown] = useState(false);
 
   const syncFormFromDetail = useCallback((d: AdminOrderDetail) => {
     setPrinterId(d.order.assignedPrinterId ? String(d.order.assignedPrinterId) : '');
@@ -539,6 +542,73 @@ export function AdminOrdersPage() {
                   </li>
                 )}
               </ul>
+
+              {detail.order.approvedQuote && (
+                <div
+                  id="order-optional-breakdown-controls"
+                  className="panel-subtle stack-xs"
+                  style={{ padding: '10px 12px' }}
+                >
+                  <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span className="xsmall" style={{ fontWeight: 700 }}>
+                      Customer Filament Breakdown (Optional)
+                    </span>
+                    <span className={`badge ${detail.order.approvedQuote.showFilamentBreakdown ? 'badge-ok' : ''}`}>
+                      {detail.order.approvedQuote.showFilamentBreakdown ? 'Shared on link' : 'Hidden (default)'}
+                    </span>
+                  </div>
+                  <div className="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      id="order-toggle-breakdown-btn"
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={togglingBreakdown}
+                      onClick={async () => {
+                        setTogglingBreakdown(true);
+                        setActionErr(null);
+                        try {
+                          const next = !detail.order.approvedQuote?.showFilamentBreakdown;
+                          await api.setQuoteBreakdownVisibility(detail.order.id, next);
+                          await loadDetail(detail.order.id, false);
+                          setActionMsg(
+                            next
+                              ? 'Detailed filament breakdown is now visible on the customer tracking link.'
+                              : 'Detailed filament breakdown is now hidden from the customer link.',
+                          );
+                        } catch (err) {
+                          setActionErr(
+                            err instanceof Error ? err.message : 'Unable to update filament breakdown visibility.',
+                          );
+                        } finally {
+                          setTogglingBreakdown(false);
+                        }
+                      }}
+                    >
+                      {togglingBreakdown
+                        ? 'Updating...'
+                        : detail.order.approvedQuote.showFilamentBreakdown
+                          ? 'Hide Breakdown from Customer Link'
+                          : 'Share Breakdown on Customer Link'}
+                    </button>
+                    <button
+                      id="order-copy-breakdown-btn"
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        const text = formatCustomerFilamentBreakdownText(
+                          detail.order.quoteNumber,
+                          detail.order.approvedQuote!,
+                        );
+                        void navigator.clipboard?.writeText(text);
+                        setCopiedBreakdown(true);
+                        setTimeout(() => setCopiedBreakdown(false), 2200);
+                      }}
+                    >
+                      {copiedBreakdown ? 'Breakdown Copied!' : 'Copy Breakdown Text'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Payment Ledger Section */}
               <div id="order-payments-section" className="panel-subtle stack-sm">

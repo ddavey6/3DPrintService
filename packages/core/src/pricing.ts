@@ -51,6 +51,9 @@ export interface QuoteCalculationInput {
   specialOrders?: SpecialOrderItem[];
   discountPercent?: number;
   discountFixedCents?: number;
+  /** Signed integer CAD cents: positive increases price, negative reduces price. */
+  manualAdjustmentCents?: number;
+  manualAdjustmentReason?: string;
   stockStatus?: 'in_stock' | 'insufficient_stock' | 'special_order';
   classification?: QuoteClassification;
 }
@@ -77,6 +80,7 @@ export interface FilamentLineItemResult {
   singleUnitGrams: number;
   effectiveGrams: number;
   costCents: number;
+  breakdown?: Partial<FilamentBreakdown>;
 }
 
 export interface SpecialOrderLineItemResult {
@@ -118,6 +122,8 @@ export interface QuoteCalculationResult {
   totalProcurementCostCents: number;
   subtotalBeforeDiscountCents: number;
   discountCents: number;
+  manualAdjustmentCents: number;
+  manualAdjustmentReason: string;
   taxableSubtotalCents: number;
   gstCents: number;
   pstCents: number;
@@ -232,6 +238,21 @@ export function calculateQuote(
       const effectiveGrams = roundGrams(singleUnitGrams * multiplier);
       const costCents = Math.round((effectiveGrams / 100) * material.ratePer100gCents);
 
+      let scaledBreakdown: Partial<FilamentBreakdown> | undefined;
+      if (item.breakdown && breakdownSum > 0) {
+        const b = item.breakdown;
+        scaledBreakdown = {};
+        if (b.modelGrams) scaledBreakdown.modelGrams = roundGrams(b.modelGrams * multiplier);
+        if (b.supportGrams) scaledBreakdown.supportGrams = roundGrams(b.supportGrams * multiplier);
+        if (b.supportInterfaceGrams) {
+          scaledBreakdown.supportInterfaceGrams = roundGrams(b.supportInterfaceGrams * multiplier);
+        }
+        if (b.flushedGrams) scaledBreakdown.flushedGrams = roundGrams(b.flushedGrams * multiplier);
+        if (b.primeTowerGrams) scaledBreakdown.primeTowerGrams = roundGrams(b.primeTowerGrams * multiplier);
+        if (b.brimGrams) scaledBreakdown.brimGrams = roundGrams(b.brimGrams * multiplier);
+        if (b.otherGrams) scaledBreakdown.otherGrams = roundGrams(b.otherGrams * multiplier);
+      }
+
       filamentLines.push({
         plateIndex,
         plateName,
@@ -242,6 +263,7 @@ export function calculateQuote(
         singleUnitGrams: roundGrams(singleUnitGrams),
         effectiveGrams,
         costCents,
+        ...(scaledBreakdown ? { breakdown: scaledBreakdown } : {}),
       });
 
       totalFilamentGrams += effectiveGrams;
@@ -338,7 +360,17 @@ export function calculateQuote(
   const discountFixed = Math.max(0, Math.floor(input.discountFixedCents ?? 0));
   const discountCents = Math.min(subtotalBeforeDiscountCents, discountFromPercent + discountFixed);
 
-  const taxableSubtotalCents = Math.max(0, subtotalBeforeDiscountCents - discountCents);
+  const rawManualAdj =
+    typeof input.manualAdjustmentCents === 'number' && Number.isFinite(input.manualAdjustmentCents)
+      ? Math.trunc(input.manualAdjustmentCents)
+      : 0;
+  const manualAdjustmentCents = Math.max(-10_000_000, Math.min(10_000_000, rawManualAdj));
+  const manualAdjustmentReason = (input.manualAdjustmentReason ?? '').trim().slice(0, 300);
+
+  const taxableSubtotalCents = Math.max(
+    0,
+    subtotalBeforeDiscountCents - discountCents + manualAdjustmentCents,
+  );
 
   // BC PST is non-compounded: both GST and PST apply independently to taxableSubtotalCents.
   const gstCents = rules.gstEnabled ? Math.round(taxableSubtotalCents * (rules.gstRatePercent / 100)) : 0;
@@ -454,6 +486,8 @@ export function calculateQuote(
     totalProcurementCostCents,
     subtotalBeforeDiscountCents,
     discountCents,
+    manualAdjustmentCents,
+    manualAdjustmentReason,
     taxableSubtotalCents,
     gstCents,
     pstCents,

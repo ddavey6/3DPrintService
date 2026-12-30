@@ -933,4 +933,179 @@ describe('Audit P0/P1 backend regressions', () => {
     const proceedJson = (await proceedRes.json()) as { ok: boolean; uploadedCount: number; notified: boolean };
     expect(proceedJson).toMatchObject({ ok: true, uploadedCount: 0, notified: true });
   });
+
+  it('supports manual price adjustments with reason and keeps detailed filament breakdown hidden until explicitly toggled on', async () => {
+    const app = createApp();
+    const env = createTestEnv();
+    const cookie = await loginAdmin(app, env);
+
+    const submitRes = await app.request(
+      'http://127.0.0.1:8787/api/public/quotes',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Sam Breakdown',
+          customerEmail: 'sam.breakdown@example.invalid',
+          modelDescription: 'Multi-part bracket with supports',
+          materials: [{ materialCode: 'PLA_BASIC', colourName: 'Matte Black' }],
+          quantity: 1,
+          qualityRequirement: 'standard',
+          isRush: false,
+          ipRightsConfirmed: true,
+          policyAccepted: true,
+        }),
+      },
+      env,
+    );
+    expect(submitRes.status).toBe(201);
+    const { trackingToken, quoteNumber } = (await submitRes.json()) as {
+      trackingToken: string;
+      quoteNumber: string;
+    };
+
+    const listRes = await app.request(
+      'http://127.0.0.1:8787/api/admin/quotes',
+      { headers: { Cookie: cookie } },
+      env,
+    );
+    const quotesList = (await listRes.json()) as { quotes: Array<{ id: number; quoteNumber: string }> };
+    const quoteId = quotesList.quotes.find((q) => q.quoteNumber === quoteNumber)!.id;
+
+    // Approve with +$8.00 manual adjustment + reason, leaving showFilamentBreakdown at default (false)
+    const approveRes = await app.request(
+      `http://127.0.0.1:8787/api/admin/quotes/${quoteId}/approve`,
+      {
+        method: 'POST',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          input: {
+            plates: [
+              {
+                name: 'Plate 1',
+                copies: 1,
+                printTimeMinutes: 240,
+                filaments: [
+                  {
+                    materialCode: 'PLA_BASIC',
+                    colourName: 'Matte Black',
+                    totalGrams: 100,
+                    breakdown: { modelGrams: 75, supportGrams: 20, flushedGrams: 5 },
+                  },
+                ],
+              },
+            ],
+            manualAdjustmentCents: 800,
+            manualAdjustmentReason: 'Complex support removal',
+          },
+          publicNote: 'Ready to print on X2D once deposit arrives.',
+        }),
+      },
+      env,
+    );
+    expect(approveRes.status).toBe(200);
+    const approveJson = (await approveRes.json()) as {
+      approvedQuote: {
+        grandTotalCents: number;
+        manualAdjustmentCents: number;
+        manualAdjustmentReason: string;
+        showFilamentBreakdown: boolean;
+        filamentLines: Array<{ effectiveGrams: number }>;
+      };
+    };
+    expect(approveJson.approvedQuote.grandTotalCents).toBe(2800);
+    expect(approveJson.approvedQuote.manualAdjustmentCents).toBe(800);
+    expect(approveJson.approvedQuote.manualAdjustmentReason).toBe('Complex support removal');
+    expect(approveJson.approvedQuote.showFilamentBreakdown).toBe(false);
+    expect(approveJson.approvedQuote.filamentLines.length).toBe(1);
+
+    // Public tracking page by default hides filamentLines & inventoryReserveByMaterial, but shows totals & adjustment
+    const trackDefault = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${trackingToken}`,
+      {},
+      env,
+    );
+    expect(trackDefault.status).toBe(200);
+    const trackDefaultJson = (await trackDefault.json()) as {
+      approvedQuote: {
+        totalFilamentGrams: number;
+        materialTotalCents: number;
+        manualAdjustmentCents: number;
+        manualAdjustmentReason: string;
+        grandTotalCents: number;
+        showFilamentBreakdown: boolean;
+        filamentLines: unknown[];
+        inventoryReserveByMaterial: unknown[];
+      };
+    };
+    expect(trackDefaultJson.approvedQuote.totalFilamentGrams).toBe(100);
+    expect(trackDefaultJson.approvedQuote.materialTotalCents).toBe(1200);
+    expect(trackDefaultJson.approvedQuote.manualAdjustmentCents).toBe(800);
+    expect(trackDefaultJson.approvedQuote.manualAdjustmentReason).toBe('Complex support removal');
+    expect(trackDefaultJson.approvedQuote.grandTotalCents).toBe(2800);
+    expect(trackDefaultJson.approvedQuote.showFilamentBreakdown).toBe(false);
+    expect(trackDefaultJson.approvedQuote.filamentLines).toEqual([]);
+    expect(trackDefaultJson.approvedQuote.inventoryReserveByMaterial).toEqual([]);
+
+    // Customer later asks for breakdown -> admin enables visibility without changing locked total
+    const enableRes = await app.request(
+      `http://127.0.0.1:8787/api/admin/quotes/${quoteId}/breakdown-visibility`,
+      {
+        method: 'PATCH',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ showFilamentBreakdown: true }),
+      },
+      env,
+    );
+    expect(enableRes.status).toBe(200);
+
+    const trackShared = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${trackingToken}`,
+      {},
+      env,
+    );
+    expect(trackShared.status).toBe(200);
+    const trackSharedJson = (await trackShared.json()) as {
+      approvedQuote: {
+        grandTotalCents: number;
+        showFilamentBreakdown: boolean;
+        filamentLines: Array<{
+          effectiveGrams: number;
+          breakdown?: { modelGrams?: number; supportGrams?: number; flushedGrams?: number };
+        }>;
+        inventoryReserveByMaterial: unknown[];
+      };
+    };
+    expect(trackSharedJson.approvedQuote.grandTotalCents).toBe(2800);
+    expect(trackSharedJson.approvedQuote.showFilamentBreakdown).toBe(true);
+    expect(trackSharedJson.approvedQuote.filamentLines).toHaveLength(1);
+    expect(trackSharedJson.approvedQuote.filamentLines[0]?.breakdown).toEqual({
+      modelGrams: 75,
+      supportGrams: 20,
+      flushedGrams: 5,
+    });
+    expect(trackSharedJson.approvedQuote.inventoryReserveByMaterial).toEqual([]);
+
+    // Admin can also hide it again later
+    const hideRes = await app.request(
+      `http://127.0.0.1:8787/api/admin/quotes/${quoteId}/breakdown-visibility`,
+      {
+        method: 'PATCH',
+        headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ showFilamentBreakdown: false }),
+      },
+      env,
+    );
+    expect(hideRes.status).toBe(200);
+    const trackHiddenAgain = await app.request(
+      `http://127.0.0.1:8787/api/public/quotes/${trackingToken}`,
+      {},
+      env,
+    );
+    const trackHiddenJson = (await trackHiddenAgain.json()) as {
+      approvedQuote: { showFilamentBreakdown: boolean; filamentLines: unknown[] };
+    };
+    expect(trackHiddenJson.approvedQuote.showFilamentBreakdown).toBe(false);
+    expect(trackHiddenJson.approvedQuote.filamentLines).toEqual([]);
+  });
 });

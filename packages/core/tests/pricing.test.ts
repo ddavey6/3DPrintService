@@ -317,6 +317,60 @@ describe('calculateQuote — special order, services, rush, discounts, BC tax & 
     );
     expect(reviewed.isBindingQuote).toBe(true);
   });
+
+  it('applies positive and negative manual price adjustments with reason and floors safely at $0', () => {
+    const plus = calculateQuote(
+      {
+        plates: [
+          {
+            copies: 2,
+            printTimeMinutes: 120,
+            filaments: [
+              {
+                materialCode: 'PLA_BASIC',
+                totalGrams: 50,
+                breakdown: { modelGrams: 35, supportGrams: 10, flushedGrams: 5 },
+              },
+            ],
+          },
+        ],
+        manualAdjustmentCents: 800,
+        manualAdjustmentReason: 'Extra support cleanup',
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    // 2 copies * 50g = 100g ($12.00) + 2 copies * 2h = 4h ($8.00) = $20.00 + $8.00 = $28.00
+    expect(plus.manualAdjustmentCents).toBe(800);
+    expect(plus.manualAdjustmentReason).toBe('Extra support cleanup');
+    expect(plus.grandTotalCents).toBe(2800);
+    expect(plus.depositCents).toBe(700); // 25% of $28.00
+    expect(plus.filamentLines[0]?.breakdown).toEqual({
+      modelGrams: 70,
+      supportGrams: 20,
+      flushedGrams: 10,
+    });
+
+    const minus = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
+        manualAdjustmentCents: -500,
+        manualAdjustmentReason: 'Courtesy adjustment',
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(minus.manualAdjustmentCents).toBe(-500);
+    expect(minus.grandTotalCents).toBe(1500);
+
+    const floored = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
+        manualAdjustmentCents: -99999,
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(floored.grandTotalCents).toBe(0);
+    expect(floored.depositCents).toBe(0);
+  });
 });
 
 describe('validateExternalModelUrl', () => {

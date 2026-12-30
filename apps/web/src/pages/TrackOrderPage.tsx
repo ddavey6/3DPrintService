@@ -512,6 +512,20 @@ export function TrackOrderPage() {
                     <span className="mono">-{formatCad(data.approvedQuote.discountCents)}</span>
                   </div>
                 )}
+                {(data.approvedQuote.manualAdjustmentCents ?? 0) !== 0 && (
+                  <div id="track-manual-adjustment-line" className="summary-line small">
+                    <span>
+                      Price adjustment
+                      {data.approvedQuote.manualAdjustmentReason
+                        ? ` (${data.approvedQuote.manualAdjustmentReason})`
+                        : ''}
+                    </span>
+                    <span className="mono">
+                      {(data.approvedQuote.manualAdjustmentCents ?? 0) > 0 ? '+' : ''}
+                      {formatCad(data.approvedQuote.manualAdjustmentCents ?? 0)}
+                    </span>
+                  </div>
+                )}
                 {data.approvedQuote.gstCents > 0 && (
                   <div className="summary-line small">
                     <span>GST</span>
@@ -537,6 +551,49 @@ export function TrackOrderPage() {
                   <span className="mono">{formatCad(data.approvedQuote.balanceAtPickupCents)}</span>
                 </div>
               </div>
+
+              {data.approvedQuote.showFilamentBreakdown && data.approvedQuote.filamentLines.length > 0 && (
+                <div
+                  id="customer-filament-breakdown"
+                  className="workbench-plate stack-xs"
+                  style={{ padding: '10px 12px', gap: '6px' }}
+                >
+                  <strong className="xsmall" style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Detailed Filament Breakdown (Shared on Request)
+                  </strong>
+                  {data.approvedQuote.filamentLines.map((fl, idx) => {
+                    const sub: string[] = [];
+                    if (fl.breakdown?.modelGrams) sub.push(`model ${fl.breakdown.modelGrams} g`);
+                    if (fl.breakdown?.supportGrams) sub.push(`supports ${fl.breakdown.supportGrams} g`);
+                    if (fl.breakdown?.supportInterfaceGrams) {
+                      sub.push(`support interface ${fl.breakdown.supportInterfaceGrams} g`);
+                    }
+                    if (fl.breakdown?.flushedGrams) sub.push(`flush/purge ${fl.breakdown.flushedGrams} g`);
+                    if (fl.breakdown?.primeTowerGrams) sub.push(`prime tower ${fl.breakdown.primeTowerGrams} g`);
+                    if (fl.breakdown?.brimGrams) sub.push(`brim ${fl.breakdown.brimGrams} g`);
+                    if (fl.breakdown?.otherGrams) sub.push(`other ${fl.breakdown.otherGrams} g`);
+                    return (
+                      <div key={idx} className="stack-xs" style={{ gap: '2px' }}>
+                        <div className="row-between xsmall" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                          <span>
+                            {data.approvedQuote!.filamentLines.length > 1 ? `${fl.plateName} · ` : ''}
+                            <strong>{fl.materialName}</strong>
+                            {fl.colourName ? ` (${fl.colourName})` : ''}
+                          </span>
+                          <span className="mono">
+                            {fl.effectiveGrams} g · {formatCad(fl.costCents)}
+                          </span>
+                        </div>
+                        {sub.length > 0 && (
+                          <div className="xsmall soft" style={{ paddingLeft: '6px' }}>
+                            Includes: {sub.join(' · ')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="xsmall muted">
                 Estimated turnaround: <strong>{data.approvedQuote.turnaroundMinDays}–{data.approvedQuote.turnaroundMaxDays} business days</strong>

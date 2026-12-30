@@ -18,6 +18,7 @@ import {
   type InventoryCheckLine,
   type PrinterCompatibilityResult,
 } from '../api/client.ts';
+import { formatCustomerFilamentBreakdownText } from '../utils/filamentBreakdownText.ts';
 import { runScreenshotOcr } from '../utils/screenshot-ocr.ts';
 
 interface EditableFilamentRow {
@@ -71,6 +72,8 @@ function buildInitialState(detail: AdminQuoteDetail): {
   isRush: boolean;
   discountPercent: string;
   discountFixedDollars: string;
+  manualAdjustmentDollars: string;
+  manualAdjustmentReason: string;
   specialOrders: EditableSpecialOrderRow[];
   assignedPrinterId: string;
 } {
@@ -133,6 +136,10 @@ function buildInitialState(detail: AdminQuoteDetail): {
       discountFixedDollars: existing.input.discountFixedCents
         ? (existing.input.discountFixedCents / 100).toFixed(2)
         : '0',
+      manualAdjustmentDollars: existing.input.manualAdjustmentCents
+        ? (existing.input.manualAdjustmentCents / 100).toFixed(2)
+        : '0',
+      manualAdjustmentReason: existing.input.manualAdjustmentReason ?? '',
       specialOrders,
       assignedPrinterId: detail.quote.assignedPrinterId
         ? String(detail.quote.assignedPrinterId)
@@ -175,6 +182,8 @@ function buildInitialState(detail: AdminQuoteDetail): {
     isRush: detail.quote.isRush,
     discountPercent: '0',
     discountFixedDollars: '0',
+    manualAdjustmentDollars: '0',
+    manualAdjustmentReason: '',
     specialOrders: [],
     assignedPrinterId: detail.quote.assignedPrinterId ? String(detail.quote.assignedPrinterId) : '',
   };
@@ -183,6 +192,12 @@ function buildInitialState(detail: AdminQuoteDetail): {
 function dollarsToCents(val: string): number {
   const n = Number(val.trim());
   if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n * 100);
+}
+
+function signedDollarsToCents(val: string): number {
+  const n = Number(val.trim());
+  if (!Number.isFinite(n) || n === 0) return 0;
   return Math.round(n * 100);
 }
 
@@ -201,6 +216,12 @@ export function QuoteWorkbench({
   const [discountPercent, setDiscountPercent] = useState(() => buildInitialState(detail).discountPercent);
   const [discountFixedDollars, setDiscountFixedDollars] = useState(
     () => buildInitialState(detail).discountFixedDollars,
+  );
+  const [manualAdjustmentDollars, setManualAdjustmentDollars] = useState(
+    () => buildInitialState(detail).manualAdjustmentDollars,
+  );
+  const [manualAdjustmentReason, setManualAdjustmentReason] = useState(
+    () => buildInitialState(detail).manualAdjustmentReason,
   );
   const [specialOrders, setSpecialOrders] = useState<EditableSpecialOrderRow[]>(
     () => buildInitialState(detail).specialOrders,
@@ -257,6 +278,11 @@ export function QuoteWorkbench({
   const [approving, setApproving] = useState(false);
   const [expiryDays, setExpiryDays] = useState('14');
   const [publicNote, setPublicNote] = useState(detail.quote.approvedQuote?.publicNote ?? '');
+  const [showFilamentBreakdown, setShowFilamentBreakdown] = useState(
+    Boolean(detail.quote.approvedQuote?.showFilamentBreakdown),
+  );
+  const [togglingBreakdown, setTogglingBreakdown] = useState(false);
+  const [copiedBreakdown, setCopiedBreakdown] = useState(false);
   const [allowOverride, setAllowOverride] = useState(false);
   const [wbError, setWbError] = useState<string | null>(null);
   const [wbMessage, setWbMessage] = useState<string | null>(null);
@@ -271,6 +297,8 @@ export function QuoteWorkbench({
     setIsRush(init.isRush);
     setDiscountPercent(init.discountPercent);
     setDiscountFixedDollars(init.discountFixedDollars);
+    setManualAdjustmentDollars(init.manualAdjustmentDollars);
+    setManualAdjustmentReason(init.manualAdjustmentReason);
     setSpecialOrders(init.specialOrders);
     setAssignedPrinterId(init.assignedPrinterId);
     setCalcResult(detail.quote.approvedQuote ?? detail.quote.estimate);
@@ -279,6 +307,8 @@ export function QuoteWorkbench({
     setImportReview(null);
     setImportConfirmed(false);
     setPublicNote(detail.quote.approvedQuote?.publicNote ?? '');
+    setShowFilamentBreakdown(Boolean(detail.quote.approvedQuote?.showFilamentBreakdown));
+    setCopiedBreakdown(false);
     setInventoryChecks([]);
     setPrinterCompat([]);
     setSlicerNotice(null);
@@ -616,6 +646,8 @@ export function QuoteWorkbench({
         specialOrders: mappedSpecialOrders,
         discountPercent: Math.min(100, Math.max(0, Number(discountPercent) || 0)),
         discountFixedCents: dollarsToCents(discountFixedDollars),
+        manualAdjustmentCents: signedDollarsToCents(manualAdjustmentDollars),
+        manualAdjustmentReason: manualAdjustmentReason.trim(),
         stockStatus: mappedSpecialOrders.length > 0 ? 'special_order' : detectedStockStatus,
         classification: 'reviewed_quote',
       },
@@ -669,9 +701,11 @@ export function QuoteWorkbench({
         filamentProductIds,
         expiryDays: Math.min(60, Math.max(1, Math.floor(Number(expiryDays) || 14))),
         publicNote: publicNote.trim(),
+        showFilamentBreakdown,
         allowProcurementExceedsTotal: allowOverride,
       });
       setCalcResult(res.approvedQuote);
+      setShowFilamentBreakdown(Boolean(res.approvedQuote.showFilamentBreakdown));
       if (res.overallStockStatus) {
         setDetectedStockStatus(res.overallStockStatus);
       }
@@ -689,6 +723,26 @@ export function QuoteWorkbench({
       setWbError(err instanceof Error ? err.message : 'Unable to approve quote.');
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleToggleBreakdownVisibility = async (nextVisible: boolean) => {
+    setTogglingBreakdown(true);
+    setWbError(null);
+    try {
+      const res = await api.setQuoteBreakdownVisibility(detail.quote.id, nextVisible);
+      setShowFilamentBreakdown(res.showFilamentBreakdown);
+      setCalcResult(res.approvedQuote);
+      setWbMessage(
+        res.showFilamentBreakdown
+          ? 'Detailed filament breakdown is now visible on the customer tracking link.'
+          : 'Detailed filament breakdown is now hidden from the customer link (total filament & price only).',
+      );
+      await onUpdated();
+    } catch (err) {
+      setWbError(err instanceof Error ? err.message : 'Unable to update filament breakdown visibility.');
+    } finally {
+      setTogglingBreakdown(false);
     }
   };
 
@@ -1223,6 +1277,30 @@ export function QuoteWorkbench({
             <span className="small">Rush (+{detail.quote.pricingSnapshot.rushSurchargePercent}%)</span>
           </label>
         </div>
+        <div className="grid-2">
+          <div className="field">
+            <label htmlFor="wb-manual-adj-cad">Manual Price Adjustment (+ / - $ CAD)</label>
+            <input
+              id="wb-manual-adj-cad"
+              className="input mono"
+              type="number"
+              step="0.50"
+              placeholder="e.g. 10.00 or -5.00"
+              value={manualAdjustmentDollars}
+              onChange={(e) => setManualAdjustmentDollars(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="wb-manual-adj-reason">Reason for Adjustment (shown to customer)</label>
+            <input
+              id="wb-manual-adj-reason"
+              className="input"
+              placeholder="e.g. Extra support cleanup, custom setup, courtesy discount"
+              value={manualAdjustmentReason}
+              onChange={(e) => setManualAdjustmentReason(e.target.value)}
+            />
+          </div>
+        </div>
       </div>
 
       {/* Special-Order Filament Procurement */}
@@ -1408,6 +1486,18 @@ export function QuoteWorkbench({
             {calcResult.discountCents > 0 && (
               <div className="summary-line"><span>Discount</span><span className="mono">-{formatCad(calcResult.discountCents)}</span></div>
             )}
+            {(calcResult.manualAdjustmentCents ?? 0) !== 0 && (
+              <div id="wb-manual-adj-line" className="summary-line">
+                <span>
+                  Price adjustment
+                  {calcResult.manualAdjustmentReason ? ` (${calcResult.manualAdjustmentReason})` : ''}
+                </span>
+                <span className="mono">
+                  {(calcResult.manualAdjustmentCents ?? 0) > 0 ? '+' : ''}
+                  {formatCad(calcResult.manualAdjustmentCents ?? 0)}
+                </span>
+              </div>
+            )}
             {calcResult.gstCents > 0 && (
               <div className="summary-line"><span>GST</span><span className="mono">{formatCad(calcResult.gstCents)}</span></div>
             )}
@@ -1502,6 +1592,17 @@ export function QuoteWorkbench({
             <input id="wb-public-note" className="input" placeholder="e.g. Printed on X2D at 0.20mm" value={publicNote} onChange={(e) => setPublicNote(e.target.value)} />
           </div>
         </div>
+        <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
+          <input
+            id="wb-share-breakdown-checkbox"
+            type="checkbox"
+            checked={showFilamentBreakdown}
+            onChange={(e) => setShowFilamentBreakdown(e.target.checked)}
+          />
+          <span className="xsmall muted">
+            Share detailed filament breakdown on customer link (off by default — customer only sees total filament &amp; price unless you turn this on now or later)
+          </span>
+        </label>
         {hasProcurementWarn && (
           <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
             <input type="checkbox" checked={allowOverride} onChange={(e) => setAllowOverride(e.target.checked)} />
@@ -1546,6 +1647,59 @@ export function QuoteWorkbench({
             </>
           )}
         </div>
+
+        {detail.quote.approvedQuote && (
+          <div
+            id="wb-optional-breakdown-controls"
+            className="panel-subtle stack-xs"
+            style={{ padding: '10px 12px', marginTop: '4px' }}
+          >
+            <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <span className="xsmall" style={{ fontWeight: 700 }}>
+                Customer Filament Breakdown (Optional)
+              </span>
+              <span className={`badge ${detail.quote.approvedQuote.showFilamentBreakdown ? 'badge-ok' : ''}`}>
+                {detail.quote.approvedQuote.showFilamentBreakdown ? 'Shared on link' : 'Hidden (default)'}
+              </span>
+            </div>
+            <p className="xsmall muted" style={{ margin: 0 }}>
+              If the customer asks for a detailed breakdown later, turn it on for their tracking link or copy a clean summary to paste into Messenger/email (never shows internal costs).
+            </p>
+            <div className="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                id="wb-toggle-breakdown-btn"
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={togglingBreakdown}
+                onClick={() =>
+                  void handleToggleBreakdownVisibility(!detail.quote.approvedQuote?.showFilamentBreakdown)
+                }
+              >
+                {togglingBreakdown
+                  ? 'Updating...'
+                  : detail.quote.approvedQuote.showFilamentBreakdown
+                    ? 'Hide Breakdown from Customer Link'
+                    : 'Share Breakdown on Customer Link'}
+              </button>
+              <button
+                id="wb-copy-breakdown-btn"
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  const text = formatCustomerFilamentBreakdownText(
+                    detail.quote.quoteNumber,
+                    detail.quote.approvedQuote!,
+                  );
+                  void navigator.clipboard?.writeText(text);
+                  setCopiedBreakdown(true);
+                  setTimeout(() => setCopiedBreakdown(false), 2200);
+                }}
+              >
+                {copiedBreakdown ? 'Breakdown Copied!' : 'Copy Breakdown Text'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="wb-sticky-actions" role="region" aria-label="Quick quote actions">
