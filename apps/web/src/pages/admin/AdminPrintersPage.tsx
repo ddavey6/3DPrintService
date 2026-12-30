@@ -307,6 +307,7 @@ export function AdminPrintersPage() {
           (res.spoolsPreservedHigherReliability ?? 0) > 0
             ? `preserved scale weight on ${res.spoolsPreservedHigherReliability}`
             : null,
+          (res.unopenedArchived ?? 0) > 0 ? `auto-archived ${res.unopenedArchived} unopened box(es)` : null,
           res.jobEvent ? `job ${res.jobEvent}` : null,
         ].filter(Boolean);
         const warnText = res.warnings && res.warnings.length > 0 ? ` — ${res.warnings.join(' ')}` : '';

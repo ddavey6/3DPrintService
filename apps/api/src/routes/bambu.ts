@@ -67,6 +67,7 @@ export interface SyncProcessResult {
   spoolsUpdated: number;
   spoolsRemoved: number;
   spoolsPreservedHigherReliability: number;
+  unopenedArchived: number;
   unmatchedSlots: Array<{ location: SpoolLocation; slotIndex: number | null; materialCode: string; colourHex: string }>;
   jobEvent: string | null;
   warnings: string[];
@@ -82,10 +83,224 @@ export interface EnrichedTrayView extends NormalizedTray {
   measurementDecision: 'empty' | 'updated' | 'created' | 'preserved_higher_reliability' | 'linked_no_weight' | 'unmatched';
 }
 
+const UNOPENED_MATCH_MIN_REMAIN_PERCENT = 90;
+const AWAITING_FIRST_AMS_REMAIN_PHRASE = 'awaiting first AMS % reading';
+
+const SPECIALTY_SUB_BRAND_KEYWORDS = [
+  'aero',
+  'lite',
+  'tough+',
+  'tough',
+  'palette',
+  'pure',
+  'sparkle',
+  'galaxy',
+  'metallic',
+  'marble',
+  'glow',
+  'translucent',
+  'abs-gf',
+  'asa-cf',
+  'pet-cf',
+  'paht-cf',
+  'pa6-gf',
+  'pps-cf',
+  'for ams',
+  '95a',
+  '90a',
+  '85a',
+  '75a',
+  'clear',
+] as const;
+
+function hasWord(haystack: string, word: string): boolean {
+  return new RegExp(`(^|[^a-z0-9])${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`).test(haystack);
+}
+
+/**
+ * Scores how well a catalogue product matches a Bambu RFID tray's `subBrands`
+ * (e.g. "PLA Basic", "PLA Silk+", "PETG Basic", "PETG HF", "ABS").
+ * Prevents plain filaments (#000000 / #FFFFFF) from matching specialty variants
+ * like "Aero Black", "Aero White", "Support for ABS", or "Silk White" vs "Silk+ White".
+ */
+function subBrandMatchScore(subBrands: string, productName: string, colourName: string): number {
+  const sub = subBrands.toLowerCase().trim();
+  const combined = `${productName} ${colourName}`.toLowerCase();
+  let score = 0;
+
+  // Support filaments should never match non-support trays (e.g. ABS White vs Support for ABS).
+  const subIsSupport = sub.includes('support');
+  const prodIsSupport = combined.includes('support');
+  if (prodIsSupport && !subIsSupport) {
+    score -= 120;
+  } else if (prodIsSupport && subIsSupport) {
+    score += 100;
+  }
+
+  // Distinguish Silk+ vs older Silk.
+  const subIsSilkPlus = sub.includes('silk+');
+  const prodIsSilkPlus = combined.includes('silk+');
+  if (subIsSilkPlus && prodIsSilkPlus) score += 100;
+  else if (subIsSilkPlus !== prodIsSilkPlus && (sub.includes('silk') || combined.includes('silk'))) score -= 80;
+
+  // Distinguish HF (e.g. PETG HF vs PETG Basic, TPU 95A HF vs TPU).
+  const subIsHf = hasWord(sub, 'hf');
+  const prodIsHf = hasWord(combined, 'hf');
+  if (subIsHf && prodIsHf) score += 90;
+  else if (subIsHf !== prodIsHf && sub.length > 0) score -= 70;
+
+  // Distinguish Matte (e.g. PETG Matte vs PETG Basic, PLA Matte).
+  const subIsMatte = hasWord(sub, 'matte');
+  const prodIsMatte = hasWord(combined, 'matte');
+  if (subIsMatte && prodIsMatte) score += 90;
+  else if (subIsMatte !== prodIsMatte && sub.length > 0) score -= 70;
+
+  // Distinguish flame-retardant PC FR vs standard PC.
+  const subIsFr = hasWord(sub, 'fr');
+  const prodIsFr = hasWord(combined, 'fr');
+  if (subIsFr && prodIsFr) score += 90;
+  else if (subIsFr !== prodIsFr && sub.length > 0) score -= 70;
+
+  // Specialty prefixes/lines: reward when both match, penalize when tray is standard/basic.
+  for (const kw of SPECIALTY_SUB_BRAND_KEYWORDS) {
+    const subHas = sub.includes(kw);
+    const prodHas = combined.includes(kw);
+    if (subHas && prodHas) {
+      score += 90;
+    } else if (!subHas && prodHas) {
+      score -= 60;
+    }
+  }
+
+  return score;
+}
+
 async function generateNextSpoolCode(db: D1Database): Promise<string> {
   const row = await db.prepare('SELECT COALESCE(MAX(id), 0) as max_id FROM spools').first<{ max_id: number }>();
   const next = (row?.max_id ?? 0) + 1;
   return `SP-${String(next).padStart(4, '0')}`;
+}
+
+async function archiveMatchingUnopenedSpool(params: {
+  db: D1Database;
+  productId: number;
+  newSpoolId: number;
+  newSpoolCode: string;
+  printerCode: string;
+  isSimulated: boolean;
+  actor: { actorType: 'bridge' | 'admin'; actorId?: number | null };
+  nowIso: string;
+}): Promise<{ archivedSpoolCode: string; migratedReservedG: number } | null> {
+  const { db, productId, newSpoolId, newSpoolCode, printerCode, isSimulated, actor, nowIso } = params;
+
+  // FIFO: claim the oldest active, untagged unopened box matching the exact filament product.
+  const unopened = await db
+    .prepare(
+      `SELECT id, spool_code, remaining_g, reserved_g, purchase_date,
+              purchase_cost_cad_cents, retail_replacement_cad_cents, notes
+       FROM spools
+       WHERE product_id = ?1
+         AND location = 'unopened_stock'
+         AND status = 'active'
+         AND rfid_uid IS NULL
+         AND id != ?2
+       ORDER BY id ASC
+       LIMIT 1`,
+    )
+    .bind(productId, newSpoolId)
+    .first<{
+      id: number;
+      spool_code: string;
+      remaining_g: number;
+      reserved_g: number;
+      purchase_date: string | null;
+      purchase_cost_cad_cents: number | null;
+      retail_replacement_cad_cents: number | null;
+      notes: string | null;
+    }>();
+
+  if (!unopened) return null;
+
+  const prevRemainingG = round1(Number(unopened.remaining_g));
+  const migratedReservedG = round1(Math.max(0, Number(unopened.reserved_g)));
+  const simPrefix = isSimulated ? '[Simulated] ' : '';
+  const archiveNoteLine = `${simPrefix}Auto-archived ${nowIso.slice(0, 10)}: opened and detected via ${printerCode} RFID as ${newSpoolCode}.`;
+  const archivedNotes = unopened.notes ? `${unopened.notes}\n${archiveNoteLine}` : archiveNoteLine;
+  const openedNoteSuffix = ` Opened from unopened box ${unopened.spool_code}.`;
+
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE spools
+         SET status = 'archived', remaining_g = 0, reserved_g = 0, notes = ?1, updated_at = ?2
+         WHERE id = ?3 AND status = 'active' AND location = 'unopened_stock' AND rfid_uid IS NULL`,
+      )
+      .bind(archivedNotes, nowIso, unopened.id),
+    db
+      .prepare(
+        `INSERT INTO spool_adjustments (
+           spool_id, previous_g, new_g, delta_g, method, reason, is_personal_print,
+           actor_type, actor_id, created_at
+         ) VALUES (?1, ?2, 0, ?3, 'ams_sync', ?4, 0, ?5, ?6, ?7)`,
+      )
+      .bind(
+        unopened.id,
+        prevRemainingG,
+        round1(-prevRemainingG),
+        `${simPrefix}Auto-archived unopened box: opened and matched new ${printerCode} RFID spool ${newSpoolCode}.`,
+        actor.actorType === 'admin' ? 'admin' : 'sync',
+        actor.actorId ?? null,
+        nowIso,
+      ),
+    db
+      .prepare(
+        `UPDATE spool_reservations
+         SET spool_id = ?1
+         WHERE spool_id = ?2 AND status = 'active'`,
+      )
+      .bind(newSpoolId, unopened.id),
+    db
+      .prepare(
+        `UPDATE spools
+         SET reserved_g = reserved_g + ?1,
+             purchase_date = COALESCE(purchase_date, ?2),
+             purchase_cost_cad_cents = COALESCE(purchase_cost_cad_cents, ?3),
+             retail_replacement_cad_cents = COALESCE(retail_replacement_cad_cents, ?4),
+             notes = notes || ?5,
+             updated_at = ?6
+         WHERE id = ?7`,
+      )
+      .bind(
+        migratedReservedG,
+        unopened.purchase_date,
+        unopened.purchase_cost_cad_cents,
+        unopened.retail_replacement_cad_cents,
+        openedNoteSuffix,
+        nowIso,
+        newSpoolId,
+      ),
+    db
+      .prepare(
+        `INSERT INTO audit_logs (actor_type, actor_id, action, entity_type, entity_id, details_json, ip_hash, created_at)
+         VALUES (?1, ?2, 'unopened_spool_auto_archived', 'spool', ?3, ?4, '', ?5)`,
+      )
+      .bind(
+        actor.actorType === 'admin' ? 'admin' : 'sync',
+        actor.actorId ?? null,
+        unopened.spool_code,
+        JSON.stringify({
+          archivedSpoolCode: unopened.spool_code,
+          newSpoolCode,
+          productId,
+          printerCode,
+          migratedReservedG,
+          isSimulated,
+        }),
+        nowIso,
+      ),
+  ]);
+
+  return { archivedSpoolCode: unopened.spool_code, migratedReservedG };
 }
 
 async function findOrCreateProductForRfidTray(
@@ -95,13 +310,14 @@ async function findOrCreateProductForRfidTray(
 ): Promise<{ id: number; nominalWeightG: number; emptySpoolWeightG: number }> {
   const candidates = await db
     .prepare(
-      `SELECT id, colour_name, swatch_hex, nominal_weight_g, empty_spool_weight_g
+      `SELECT id, product_name, colour_name, swatch_hex, nominal_weight_g, empty_spool_weight_g
        FROM filament_products
        WHERE is_active = 1 AND manufacturer = 'Bambu Lab' AND material_code = ?1`,
     )
     .bind(tray.materialCode)
     .all<{
       id: number;
+      product_name: string;
       colour_name: string;
       swatch_hex: string;
       nominal_weight_g: number;
@@ -112,17 +328,20 @@ async function findOrCreateProductForRfidTray(
   const trayRgb = tray.colourHex ? hexToRgb(tray.colourHex) : null;
   if (trayRgb && rows.length > 0) {
     let best: (typeof rows)[number] | null = null;
-    let bestDist = Infinity;
+    let bestCombined = Infinity;
     for (const r of rows) {
       const rgb = hexToRgb(r.swatch_hex || '');
       if (!rgb) continue;
       const d = rgbDistance(trayRgb, rgb);
-      if (d < bestDist) {
-        bestDist = d;
+      if (d > 55) continue;
+      const brandScore = subBrandMatchScore(tray.subBrands || '', r.product_name || '', r.colour_name || '');
+      const combined = d - brandScore;
+      if (combined < bestCombined) {
+        bestCombined = combined;
         best = r;
       }
     }
-    if (best && bestDist <= 55) {
+    if (best) {
       return {
         id: best.id,
         nominalWeightG: Number(best.nominal_weight_g) || 1000,
@@ -204,6 +423,7 @@ export async function processBambuTelemetrySync(
         spoolsUpdated: 0,
         spoolsRemoved: 0,
         spoolsPreservedHigherReliability: 0,
+        unopenedArchived: 0,
         unmatchedSlots: [],
         jobEvent: null,
         warnings: ['Stale reading ignored to protect newer printer/spool state.'],
@@ -255,6 +475,7 @@ export async function processBambuTelemetrySync(
         spoolsUpdated: 0,
         spoolsRemoved: 0,
         spoolsPreservedHigherReliability: 0,
+        unopenedArchived: 0,
         unmatchedSlots: [],
         jobEvent: null,
         warnings: [],
@@ -267,6 +488,7 @@ export async function processBambuTelemetrySync(
   let spoolsCreated = 0;
   let spoolsUpdated = 0;
   let spoolsPreservedHigherReliability = 0;
+  let unopenedArchived = 0;
   const unmatchedSlots: SyncProcessResult['unmatchedSlots'] = [];
   const presentSpoolIds = new Set<number>();
   const enrichedTrays: EnrichedTrayView[] = [];
@@ -289,13 +511,14 @@ export async function processBambuTelemetrySync(
     if (tray.rfidUid) {
       const existing = await db
         .prepare(
-          `SELECT id, spool_code, remaining_g, reserved_g, measurement_source, measurement_reliability, last_measured_at
+          `SELECT id, spool_code, product_id, remaining_g, reserved_g, measurement_source, measurement_reliability, last_measured_at
            FROM spools WHERE rfid_uid = ?1`,
         )
         .bind(tray.rfidUid)
         .first<{
           id: number;
           spool_code: string;
+          product_id: number;
           remaining_g: number;
           reserved_g: number;
           measurement_source: string;
@@ -308,11 +531,28 @@ export async function processBambuTelemetrySync(
         presentSpoolIds.add(existing.id);
 
         let nextRemainingG = Number(existing.remaining_g);
+        let nextReservedG = round1(Number(existing.reserved_g));
         let decision: EnrichedTrayView['measurementDecision'] = 'linked_no_weight';
         let nextSource = existing.measurement_source;
         let nextReliability = Number(existing.measurement_reliability);
 
         if (tray.estimatedGrams !== null) {
+          // Check whether this RFID spool was just created awaiting its first AMS remaining % reading.
+          let awaitingFirstRemain = false;
+          if (tray.remainPercent !== null) {
+            const adjStats = await db
+              .prepare(
+                `SELECT COUNT(*) AS cnt, MAX(reason) AS only_reason
+                 FROM spool_adjustments WHERE spool_id = ?1`,
+              )
+              .bind(existing.id)
+              .first<{ cnt: number; only_reason: string | null }>();
+            awaitingFirstRemain =
+              Number(adjStats?.cnt ?? 0) === 1 &&
+              typeof adjStats?.only_reason === 'string' &&
+              adjStats.only_reason.includes(AWAITING_FIRST_AMS_REMAIN_PHRASE);
+          }
+
           const check = shouldAcceptMeasurement({
             existingSource: existing.measurement_source,
             existingReliability: Number(existing.measurement_reliability),
@@ -365,6 +605,32 @@ export async function processBambuTelemetrySync(
               decision = 'updated';
               nextSource = 'ams_sync';
               nextReliability = MEASUREMENT_RELIABILITY.ams_sync;
+            } else if (awaitingFirstRemain) {
+              await db.batch([
+                db
+                  .prepare(
+                    `UPDATE spools SET location = ?1, printer_id = ?2, ams_slot = ?3, status = 'active',
+                       last_measured_at = ?4, updated_at = ?5
+                     WHERE id = ?6`,
+                  )
+                  .bind(tray.location, printer.id, tray.slotIndex, report.reportedAt, nowIso, existing.id),
+                db
+                  .prepare(
+                    `INSERT INTO spool_adjustments (
+                       spool_id, previous_g, new_g, delta_g, method, reason, is_personal_print,
+                       actor_type, actor_id, created_at
+                     ) VALUES (?1, ?2, ?2, 0, 'ams_sync', ?3, 0, ?4, ?5, ?6)`,
+                  )
+                  .bind(
+                    existing.id,
+                    nextRemainingG,
+                    `${report.isSimulated ? '[Simulated] ' : ''}First AMS remaining % confirmed from ${printer.code}${tray.slotIndex ? ` slot ${tray.slotIndex}` : ''} (${tray.remainPercent}%)`,
+                    actor.actorType === 'admin' ? 'admin' : 'sync',
+                    actor.actorId ?? null,
+                    nowIso,
+                  ),
+              ]);
+              decision = 'linked_no_weight';
             } else {
               await db
                 .prepare(
@@ -373,6 +639,26 @@ export async function processBambuTelemetrySync(
                 .bind(tray.location, printer.id, tray.slotIndex, nowIso, existing.id)
                 .run();
               decision = 'linked_no_weight';
+            }
+
+            if (awaitingFirstRemain && tray.remainPercent !== null && tray.remainPercent >= UNOPENED_MATCH_MIN_REMAIN_PERCENT) {
+              const archived = await archiveMatchingUnopenedSpool({
+                db,
+                productId: Number(existing.product_id),
+                newSpoolId: existing.id,
+                newSpoolCode: existing.spool_code,
+                printerCode: printer.code,
+                isSimulated: report.isSimulated,
+                actor,
+                nowIso,
+              });
+              if (archived) {
+                unopenedArchived += 1;
+                nextReservedG = round1(nextReservedG + archived.migratedReservedG);
+                warnings.push(
+                  `Auto-archived unopened box ${archived.archivedSpoolCode} after matching newly opened RFID spool ${existing.spool_code}.`,
+                );
+              }
             }
           } else {
             // Preserve newer or higher-reliability scale/manual weight! Always preserve reserved_g.
@@ -402,7 +688,7 @@ export async function processBambuTelemetrySync(
           linkedSpoolId: existing.id,
           linkedSpoolCode: existing.spool_code,
           linkedRemainingG: round1(nextRemainingG),
-          linkedReservedG: round1(Number(existing.reserved_g)),
+          linkedReservedG: nextReservedG,
           linkedMeasurementSource: nextSource,
           linkedMeasurementReliability: nextReliability,
           measurementDecision: decision,
@@ -413,6 +699,7 @@ export async function processBambuTelemetrySync(
         const spoolCode = await generateNextSpoolCode(db);
         const initOriginalG = tray.nominalWeightG ?? prod.nominalWeightG;
         const initRemainingG = tray.estimatedGrams !== null ? round1(tray.estimatedGrams) : initOriginalG;
+        const awaitingRemainSuffix = tray.remainPercent === null ? ` (${AWAITING_FIRST_AMS_REMAIN_PHRASE})` : '';
 
         const ins = await db
           .prepare(
@@ -449,7 +736,7 @@ export async function processBambuTelemetrySync(
           .bind(
             newSpoolId,
             initRemainingG,
-            `${report.isSimulated ? '[Simulated] ' : ''}Auto-created from RFID ${tray.rfidUid} on ${printer.code}.`,
+            `${report.isSimulated ? '[Simulated] ' : ''}Auto-created from RFID ${tray.rfidUid} on ${printer.code}${awaitingRemainSuffix}.`,
             actor.actorType === 'admin' ? 'admin' : 'sync',
             actor.actorId ?? null,
             nowIso,
@@ -458,12 +745,33 @@ export async function processBambuTelemetrySync(
         spoolsCreated += 1;
         presentSpoolIds.add(newSpoolId);
 
+        let linkedReservedG = 0;
+        if (tray.remainPercent !== null && tray.remainPercent >= UNOPENED_MATCH_MIN_REMAIN_PERCENT) {
+          const archived = await archiveMatchingUnopenedSpool({
+            db,
+            productId: prod.id,
+            newSpoolId,
+            newSpoolCode: spoolCode,
+            printerCode: printer.code,
+            isSimulated: report.isSimulated,
+            actor,
+            nowIso,
+          });
+          if (archived) {
+            unopenedArchived += 1;
+            linkedReservedG = archived.migratedReservedG;
+            warnings.push(
+              `Auto-archived unopened box ${archived.archivedSpoolCode} after matching newly opened RFID spool ${spoolCode}.`,
+            );
+          }
+        }
+
         enrichedTrays.push({
           ...tray,
           linkedSpoolId: newSpoolId,
           linkedSpoolCode: spoolCode,
           linkedRemainingG: initRemainingG,
-          linkedReservedG: 0,
+          linkedReservedG,
           linkedMeasurementSource: 'ams_sync',
           linkedMeasurementReliability: MEASUREMENT_RELIABILITY.ams_sync,
           measurementDecision: 'created',
@@ -808,6 +1116,7 @@ export async function processBambuTelemetrySync(
     spoolsUpdated,
     spoolsRemoved,
     spoolsPreservedHigherReliability,
+    unopenedArchived,
     unmatchedSlots,
     jobEvent,
     warnings,
