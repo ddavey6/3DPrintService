@@ -888,4 +888,415 @@ describe('Stage 5 Bambu Lab read-only sync, bridge tokens, safeguards & print re
       .first<{ remaining_g: number }>();
     expect(spoolFinal?.remaining_g).toBe(393);
   });
+
+  it('auto-archives matching unopened box FIFO on new RFID spool (>=90%), migrates reservations/cost, and disambiguates sub-brands', async () => {
+    const app = createApp();
+    const env = makeEnv();
+    const cookie = await loginAdmin(app, env);
+    const { plaintextToken } = await createBridgeToken(app, env, cookie);
+
+    // Use the real seeded Bambu catalogue (where Aero Black comes before Black, and Support for ABS comes before White)
+    const getProdId = async (materialCode: string, colourName: string): Promise<number> => {
+      const row = await env.DB.prepare(
+        `SELECT id FROM filament_products WHERE manufacturer = 'Bambu Lab' AND material_code = ?1 AND colour_name = ?2 LIMIT 1`,
+      )
+        .bind(materialCode, colourName)
+        .first<{ id: number }>();
+      expect(row?.id).toBeTruthy();
+      return Number(row!.id);
+    };
+
+    const aeroBlackId = await getProdId('PLA_BASIC', 'Aero Black');
+    const plainBlackId = await getProdId('PLA_BASIC', 'Black');
+    const supportAbsId = await getProdId('ABS', 'Support for ABS');
+    const absWhiteId = await getProdId('ABS', 'White');
+    expect(aeroBlackId).toBeLessThan(plainBlackId);
+    expect(supportAbsId).toBeLessThan(absWhiteId);
+
+    // Add TWO unopened PLA Basic Black boxes (FIFO test) and ONE unopened ABS White box
+    const addUnopened = async (productId: number, costCents: number, notes: string) => {
+      const r = await app.request(
+        'https://test.cv3dp.local/api/admin/spools',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({
+            productId,
+            originalWeightG: 1000,
+            remainingG: 1000,
+            location: 'unopened_stock',
+            purchaseDate: '2026-12-01',
+            purchaseCostCadCents: costCents,
+            notes,
+          }),
+        },
+        env,
+      );
+      expect(r.status).toBe(201);
+      return (await r.json()) as { id: number; spoolCode: string };
+    };
+
+    const boxBlack1 = await addUnopened(plainBlackId, 2399, 'Unopened PLA Basic Black #1');
+    const boxBlack2 = await addUnopened(plainBlackId, 2499, 'Unopened PLA Basic Black #2');
+    const boxAbsWhite = await addUnopened(absWhiteId, 2799, 'Unopened ABS White');
+
+    // Reserve 150 g on boxBlack1 (trigger automatically sets reserved_g = 150) to verify migration to the new RFID spool
+    await env.DB.prepare(
+      `INSERT INTO spool_reservations (
+         spool_id, product_id, order_reference, estimated_grams, reserve_percent,
+         reserved_grams, status, risk_level, notes, created_at
+       ) VALUES (?1, ?2, 'ORD-RES-1', 130, 15, 150, 'active', 'standard', 'Order reservation', '2026-12-29T00:00:00Z')`,
+    )
+      .bind(boxBlack1.id, plainBlackId)
+      .run();
+
+    const baseMs = Date.now() + 60_000;
+    const t1 = new Date(baseMs).toISOString();
+
+    // Load 1 new PLA Basic Black (100%) + 1 new ABS White (98%) into AMS 2 Pro
+    const pushRes = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: t1,
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '0',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Basic',
+                        tray_color: '000000FF',
+                        tray_uuid: 'RFID-NEW-BLACK-1',
+                        tray_weight: '1000',
+                        remain: 100,
+                      },
+                      {
+                        id: '1',
+                        tray_type: 'ABS',
+                        tray_sub_brands: 'ABS',
+                        tray_color: 'FFFFFFFF',
+                        tray_uuid: 'RFID-NEW-ABS-WHITE-1',
+                        tray_weight: '1000',
+                        remain: 98,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(pushRes.status).toBe(200);
+    const pushJson = (await pushRes.json()) as {
+      spoolsCreated: number;
+      unopenedArchived: number;
+      warnings: string[];
+    };
+    expect(pushJson.spoolsCreated).toBe(2);
+    expect(pushJson.unopenedArchived).toBe(2);
+
+    // Verify sub-brand disambiguation picked plain Black (NOT Aero Black) and ABS White (NOT Support for ABS)
+    const newBlack = await env.DB.prepare(
+      'SELECT id, spool_code, product_id, remaining_g, reserved_g, purchase_cost_cad_cents, notes FROM spools WHERE rfid_uid = ?1',
+    )
+      .bind('RFID-NEW-BLACK-1')
+      .first<{
+        id: number;
+        spool_code: string;
+        product_id: number;
+        remaining_g: number;
+        reserved_g: number;
+        purchase_cost_cad_cents: number | null;
+        notes: string;
+      }>();
+    expect(newBlack?.product_id).toBe(plainBlackId);
+    expect(newBlack?.reserved_g).toBe(150);
+    expect(newBlack?.purchase_cost_cad_cents).toBe(2399);
+    expect(newBlack?.notes).toContain(boxBlack1.spoolCode);
+
+    const newAbsWhite = await env.DB.prepare(
+      'SELECT id, product_id, purchase_cost_cad_cents FROM spools WHERE rfid_uid = ?1',
+    )
+      .bind('RFID-NEW-ABS-WHITE-1')
+      .first<{ id: number; product_id: number; purchase_cost_cad_cents: number | null }>();
+    expect(newAbsWhite?.product_id).toBe(absWhiteId);
+    expect(newAbsWhite?.purchase_cost_cad_cents).toBe(2799);
+
+    // Verify boxBlack1 & boxAbsWhite were archived with 0g, while boxBlack2 remains active in unopened_stock!
+    const archived1 = await env.DB.prepare('SELECT status, remaining_g, reserved_g FROM spools WHERE id = ?1')
+      .bind(boxBlack1.id)
+      .first<{ status: string; remaining_g: number; reserved_g: number }>();
+    expect(archived1).toEqual({ status: 'archived', remaining_g: 0, reserved_g: 0 });
+
+    const remainingBox2 = await env.DB.prepare('SELECT status, remaining_g, location FROM spools WHERE id = ?1')
+      .bind(boxBlack2.id)
+      .first<{ status: string; remaining_g: number; location: string }>();
+    expect(remainingBox2).toEqual({ status: 'active', remaining_g: 1000, location: 'unopened_stock' });
+
+    const archivedAbs = await env.DB.prepare('SELECT status, remaining_g FROM spools WHERE id = ?1')
+      .bind(boxAbsWhite.id)
+      .first<{ status: string; remaining_g: number }>();
+    expect(archivedAbs).toEqual({ status: 'archived', remaining_g: 0 });
+
+    // Verify reservation row moved onto the new RFID spool
+    const resRow = await env.DB.prepare('SELECT spool_id, status FROM spool_reservations WHERE order_reference = ?1')
+      .bind('ORD-RES-1')
+      .first<{ spool_id: number; status: string }>();
+    expect(resRow).toEqual({ spool_id: newBlack!.id, status: 'active' });
+
+    // Re-syncing the same already-known RFID spool at 100% must NEVER archive boxBlack2!
+    const t2 = new Date(baseMs + 70_000).toISOString();
+    const resync = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: t2,
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '0',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Basic',
+                        tray_color: '000000FF',
+                        tray_uuid: 'RFID-NEW-BLACK-1',
+                        tray_weight: '1000',
+                        remain: 100,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    const resyncJson = (await resync.json()) as { unopenedArchived: number };
+    expect(resyncJson.unopenedArchived).toBe(0);
+    const box2StillActive = await env.DB.prepare('SELECT status, remaining_g FROM spools WHERE id = ?1')
+      .bind(boxBlack2.id)
+      .first<{ status: string; remaining_g: number }>();
+    expect(box2StillActive).toEqual({ status: 'active', remaining_g: 1000 });
+  });
+
+  it('handles two-packet remain=-1 flow: archives on first >=90% reading and spares unopened stock on used (<90%) spool', async () => {
+    const app = createApp();
+    const env = makeEnv();
+    const cookie = await loginAdmin(app, env);
+    const { plaintextToken } = await createBridgeToken(app, env, cookie);
+
+    const candyRow = await env.DB.prepare(
+      `SELECT id FROM filament_products WHERE manufacturer = 'Bambu Lab' AND material_code = 'PLA_SILK' AND colour_name = 'Silk+ Candy Red' LIMIT 1`,
+    ).first<{ id: number }>();
+    expect(candyRow?.id).toBeTruthy();
+    const candyRedId = Number(candyRow!.id);
+
+    // Seed ONE unopened Candy Red spool
+    const boxRes = await app.request(
+      'https://test.cv3dp.local/api/admin/spools',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({
+          productId: candyRedId,
+          originalWeightG: 1000,
+          remainingG: 1000,
+          location: 'unopened_stock',
+          notes: 'Spare Candy Red',
+        }),
+      },
+      env,
+    );
+    const spareBox = (await boxRes.json()) as { id: number };
+
+    const baseMs = Date.now() + 120_000;
+
+    // 1. Insert a USED Candy Red spool whose AMS initially sends remain = -1 (unknown)
+    const p1 = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: new Date(baseMs).toISOString(),
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '0',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Silk+',
+                        tray_color: 'D02727FF',
+                        tray_uuid: 'RFID-USED-CANDY-18',
+                        tray_weight: '1000',
+                        remain: -1,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(((await p1.json()) as { unopenedArchived: number }).unopenedArchived).toBe(0);
+
+    // 2. AMS finishes measuring the used spool: 18% (180 g) -> MUST NOT archive spareBox!
+    const p2 = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: new Date(baseMs + 10_000).toISOString(),
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '0',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Silk+',
+                        tray_color: 'D02727FF',
+                        tray_uuid: 'RFID-USED-CANDY-18',
+                        tray_weight: '1000',
+                        remain: 18,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(((await p2.json()) as { unopenedArchived: number }).unopenedArchived).toBe(0);
+    const spareAfterUsed = await env.DB.prepare('SELECT status, remaining_g FROM spools WHERE id = ?1')
+      .bind(spareBox.id)
+      .first<{ status: string; remaining_g: number }>();
+    expect(spareAfterUsed).toEqual({ status: 'active', remaining_g: 1000 });
+
+    // 3. Now insert a BRAND NEW Candy Red spool: packet 1 sends remain = -1, packet 2 sends remain = 100
+    const p3 = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: new Date(baseMs + 20_000).toISOString(),
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '1',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Silk+',
+                        tray_color: 'D02727FF',
+                        tray_uuid: 'RFID-FRESH-CANDY-100',
+                        tray_weight: '1000',
+                        remain: -1,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(((await p3.json()) as { unopenedArchived: number }).unopenedArchived).toBe(0);
+
+    const p4 = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: new Date(baseMs + 30_000).toISOString(),
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '1',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Silk+',
+                        tray_color: 'D02727FF',
+                        tray_uuid: 'RFID-FRESH-CANDY-100',
+                        tray_weight: '1000',
+                        remain: 100,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(((await p4.json()) as { unopenedArchived: number }).unopenedArchived).toBe(1);
+
+    const spareAfterFresh = await env.DB.prepare('SELECT status, remaining_g FROM spools WHERE id = ?1')
+      .bind(spareBox.id)
+      .first<{ status: string; remaining_g: number }>();
+    expect(spareAfterFresh).toEqual({ status: 'archived', remaining_g: 0 });
+  });
 });

@@ -846,6 +846,7 @@ export interface SimulateSyncResponse {
   spoolsUpdated?: number;
   spoolsRemoved?: number;
   spoolsPreservedHigherReliability?: number;
+  unopenedArchived?: number;
   unmatchedSlots?: Array<{ location: SpoolLocation; slotIndex: number | null; materialCode: string; colourHex: string }>;
   jobEvent?: string | null;
   warnings?: string[];
