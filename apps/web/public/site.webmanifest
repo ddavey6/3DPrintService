@@ -1,0 +1,23 @@
+{
+  "name": "Comox Valley 3D Printing",
+  "short_name": "CV3DP",
+  "description": "Custom 3D printing in Courtenay, BC — instant estimates, live Bambu Lab filament availability, and local pickup.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f7fafc",
+  "theme_color": "#0d8a82",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -55,6 +55,8 @@ function renderSiteGateHtml(nextPath: string, errorMessage?: string): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="robots" content="noindex, nofollow" />
+  <meta name="theme-color" content="#0d8a82" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='100%25' y2='100%25'%3E%3Cstop offset='0%25' stop-color='%230e9990'/%3E%3Cstop offset='100%25' stop-color='%230a7b8a'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='15' fill='url(%23g)'/%3E%3Cg transform='translate(12,12) scale(1.6667)' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2.5L20.5 7.25v9.5L12 21.5l-8.5-4.75v-9.5L12 2.5z'/%3E%3Cpath d='M12 12l8.5-4.75M12 12v9.5M12 12L3.5 7.25'/%3E%3C/g%3E%3C/svg%3E" />
   <title>Private Preview — Comox Valley 3D Printing</title>
   <style>
     * { box-sizing: border-box; }
