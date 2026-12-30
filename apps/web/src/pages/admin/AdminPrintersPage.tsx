@@ -31,6 +31,86 @@ function sourceBadgeLabel(src: string | null): string {
   return src.replace(/_/g, ' ');
 }
 
+function formatTempC(val: number | null): string {
+  if (val === null || !Number.isFinite(val)) return '—';
+  const rounded = Math.round(val * 10) / 10;
+  return `${rounded}°C`;
+}
+
+const WINDOWS_BRIDGE_COMMANDS: Array<{
+  id: string;
+  title: string;
+  description: string;
+  command: string;
+}> = [
+  {
+    id: 'install-autostart',
+    title: 'Install & Start Silently on Windows Login',
+    description:
+      'Runs the bridge invisibly in the background (~30–50 MB RAM, ~0% CPU) every time you sign into Windows. Close any open bridge PowerShell window first.',
+    command: [
+      '$node = (Get-Command node).Source',
+      '$vbsPath = "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\CV3DP-Bambu-Bridge.vbs"',
+      '@"',
+      'Set sh = CreateObject("WScript.Shell")',
+      'sh.CurrentDirectory = "C:\\cv3dp-bridge"',
+      'sh.Run """$node"" bridge.mjs bridge.config.json", 0, False',
+      '"@ | Set-Content -Path $vbsPath -Encoding ASCII',
+      'Start-Process wscript.exe -ArgumentList "`"$vbsPath`""',
+      'Write-Host "Installed & started silently!" -ForegroundColor Green',
+    ].join('\n'),
+  },
+  {
+    id: 'check-running',
+    title: 'Check if the Bridge Is Running',
+    description: 'Shows the background Node process ID and memory usage (in MB). Empty output means it is stopped.',
+    command:
+      'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | Where-Object CommandLine -like "*bridge.mjs*" | Select-Object ProcessId, @{Name="RAM_MB";Expression={[math]::Round($_.WorkingSetSize/1MB,1)}}',
+  },
+  {
+    id: 'edit-config',
+    title: 'Edit Bridge Config (Tokens, IPs, or Production URL)',
+    description: 'Opens C:\\cv3dp-bridge\\bridge.config.json in Notepad. Restart the bridge after saving changes.',
+    command: 'notepad C:\\cv3dp-bridge\\bridge.config.json',
+  },
+  {
+    id: 'restart-silent',
+    title: 'Restart Silent Bridge (After Editing Config)',
+    description: 'Stops the existing background bridge and launches a fresh copy with your updated config.',
+    command: [
+      'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | Where-Object CommandLine -like "*bridge.mjs*" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }',
+      'Start-Process wscript.exe -ArgumentList "`"$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\CV3DP-Bambu-Bridge.vbs`""',
+    ].join('\n'),
+  },
+  {
+    id: 'run-visible',
+    title: 'Run Bridge in a Visible Window (Troubleshooting)',
+    description: 'Shows live connection and spool-sync messages in PowerShell. Press Ctrl+C to stop.',
+    command: 'Set-Location C:\\cv3dp-bridge\nnode bridge.mjs bridge.config.json',
+  },
+  {
+    id: 'stop-remove',
+    title: 'Stop Bridge & Remove Auto-Start',
+    description: 'Stops the background bridge immediately and deletes the Windows Startup shortcut.',
+    command: [
+      'Remove-Item "$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\CV3DP-Bambu-Bridge.vbs" -ErrorAction SilentlyContinue',
+      'Get-CimInstance Win32_Process -Filter "Name=\'node.exe\'" | Where-Object CommandLine -like "*bridge.mjs*" | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }',
+    ].join('\n'),
+  },
+  {
+    id: 'update-scripts',
+    title: 'Update Bridge Scripts from GitHub (Keeps Your Config)',
+    description: 'Refreshes the 3 zero-dependency bridge scripts in C:\\cv3dp-bridge without touching bridge.config.json.',
+    command: [
+      'Set-Location C:\\cv3dp-bridge',
+      '$base = "https://raw.githubusercontent.com/ddavey6/3DPrintService/main/tools/bambu-bridge"',
+      'Invoke-WebRequest "$base/mqtt-readonly.mjs" -OutFile mqtt-readonly.mjs',
+      'Invoke-WebRequest "$base/poc-probe.mjs" -OutFile poc-probe.mjs',
+      'Invoke-WebRequest "$base/bridge.mjs" -OutFile bridge.mjs',
+    ].join('\n'),
+  },
+];
+
 export function AdminPrintersPage() {
   const [printers, setPrinters] = useState<AdminPrinterInfo[]>([]);
   const [tokens, setTokens] = useState<BridgeTokenItem[]>([]);
@@ -53,10 +133,11 @@ export function AdminPrintersPage() {
   // Untagged slot linking selections keyed by `${printerId}:${location}:${slotIndex}`
   const [slotSpoolPick, setSlotSpoolPick] = useState<Record<string, string>>({});
 
-  // Bridge tokens
+  // Bridge tokens & PowerShell copy feedback
   const [tokenLabel, setTokenLabel] = useState('');
   const [newPlaintextToken, setNewPlaintextToken] = useState<string | null>(null);
   const [busyToken, setBusyToken] = useState(false);
+  const [copiedCmdId, setCopiedCmdId] = useState<string | null>(null);
 
   // Simulator
   const [simPrinter, setSimPrinter] = useState('X2D');
@@ -396,22 +477,20 @@ export function AdminPrintersPage() {
                     <div className="printer-temp-box">
                       <div className="xsmall soft">Nozzle</div>
                       <div className="small mono" style={{ fontWeight: 700 }}>
-                        {live.nozzleTempC !== null ? `${live.nozzleTempC}°C` : '—'}
+                        {formatTempC(live.nozzleTempC)}
                       </div>
                     </div>
                     <div className="printer-temp-box">
                       <div className="xsmall soft">Bed</div>
                       <div className="small mono" style={{ fontWeight: 700 }}>
-                        {live.bedTempC !== null ? `${live.bedTempC}°C` : '—'}
+                        {formatTempC(live.bedTempC)}
                       </div>
                     </div>
                     <div className="printer-temp-box">
                       <div className="xsmall soft">{p.isEnclosed ? 'Chamber' : 'AMS Humidity'}</div>
                       <div className="small mono" style={{ fontWeight: 700 }}>
                         {p.isEnclosed
-                          ? live.chamberTempC !== null
-                            ? `${live.chamberTempC}°C`
-                            : '—'
+                          ? formatTempC(live.chamberTempC)
                           : live.amsHumidityLevel !== null
                             ? `${live.amsHumidityLevel}%`
                             : '—'}
@@ -421,7 +500,7 @@ export function AdminPrintersPage() {
 
                   {p.isEnclosed && (live.amsHumidityLevel !== null || live.amsTempC !== null) && (
                     <div className="xsmall muted mono">
-                      AMS 2 Pro: Humidity {live.amsHumidityLevel ?? '—'}% · Temp {live.amsTempC ?? '—'}°C
+                      AMS 2 Pro: Humidity {live.amsHumidityLevel ?? '—'}% · Temp {formatTempC(live.amsTempC)}
                       {live.amsDryTimeMinutes ? ` · Drying ${live.amsDryTimeMinutes}m left` : ''}
                     </div>
                   )}
@@ -1117,6 +1196,66 @@ export function AdminPrintersPage() {
             ))}
           </div>
         )}
+
+        <hr style={{ border: 'none', borderTop: '1px solid var(--color-border)', margin: '4px 0' }} />
+
+        <details id="bridge-windows-commands" className="panel-subtle" style={{ padding: '12px 14px' }}>
+          <summary
+            className="small"
+            style={{ fontWeight: 700, cursor: 'pointer', listStylePosition: 'inside' }}
+          >
+            Windows PowerShell Commands (Home PC Bridge Reference)
+          </summary>
+          <div className="stack-sm" style={{ marginTop: '12px' }}>
+            <p className="xsmall muted" style={{ margin: 0 }}>
+              Quick copy-paste commands for managing the read-only Bambu bridge in{' '}
+              <code>C:\cv3dp-bridge</code> on your Windows PC. No secrets are stored here.
+            </p>
+            {WINDOWS_BRIDGE_COMMANDS.map((item) => (
+              <div
+                key={item.id}
+                className="workbench-plate stack-xs"
+                style={{ padding: '10px 12px', gap: '6px' }}
+              >
+                <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <strong className="small">{item.title}</strong>
+                  <button
+                    id={`copy-bridge-cmd-${item.id}`}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(item.command);
+                      setCopiedCmdId(item.id);
+                      setNotice(`Copied "${item.title}" to clipboard.`);
+                      window.setTimeout(() => {
+                        setCopiedCmdId((curr) => (curr === item.id ? null : curr));
+                      }, 2200);
+                    }}
+                  >
+                    {copiedCmdId === item.id ? 'Copied!' : 'Copy'}
+                  </button>
+                </div>
+                <div className="xsmall muted">{item.description}</div>
+                <pre
+                  className="xsmall mono"
+                  style={{
+                    margin: 0,
+                    padding: '8px 10px',
+                    borderRadius: '10px',
+                    background: 'var(--color-surface)',
+                    border: '1px solid var(--color-border)',
+                    overflowX: 'auto',
+                    whiteSpace: 'pre-wrap',
+                    wordBreak: 'break-word',
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {item.command}
+                </pre>
+              </div>
+            ))}
+          </div>
+        </details>
 
         <hr style={{ border: 'none', borderTop: '1px solid var(--color-border)', margin: '4px 0' }} />
 
