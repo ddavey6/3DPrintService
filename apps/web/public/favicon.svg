@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="cv3dp-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0e9990" />
+      <stop offset="100%" stop-color="#0a7b8a" />
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="64" height="64" rx="15" fill="url(#cv3dp-bg)" />
+  <g transform="translate(12, 12) scale(1.6667)" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 2.5L20.5 7.25v9.5L12 21.5l-8.5-4.75v-9.5L12 2.5z" />
+    <path d="M12 12l8.5-4.75" />
+    <path d="M12 12v9.5" />
+    <path d="M12 12L3.5 7.25" />
+    <path d="M7.75 9.6L12 7.2l4.25 2.4" opacity="0.65" />
+  </g>
+</svg>
