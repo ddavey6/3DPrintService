@@ -1,6 +1,7 @@
 {
-  "apiBaseUrl": "http://127.0.0.1:8787",
+  "apiBaseUrl": "https://cv3dp-api-staging.ddavey6.workers.dev",
   "bridgeToken": "PASTE_BRIDGE_TOKEN_FROM_ADMIN_PRINTERS",
+  "siteAccessPassword": "STAGING_PREVIEW_PASSWORD_OR_EMPTY_FOR_PROD",
   "minPushIntervalMs": 10000,
   "printers": [
     {

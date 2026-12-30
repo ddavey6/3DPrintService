@@ -32,18 +32,13 @@
 
 ## Quick 2-Minute Hardware PoC Check (On Your Home Network)
 
-Run this **once** on a home PC/Mac (Node.js 22+) on the same Wi-Fi/LAN as your X2D or A1 Mini. It only reads one status snapshot and exits — it sends zero print commands.
+Run this **once** on a home Windows PC or Mac (Node.js 22+) on the same Wi-Fi/LAN as your X2D or A1 Mini. It only reads one status snapshot and exits — it sends zero print commands. Multiple **AMS 2 Pro** units (up to 4 units / 16 slots) are automatically mapped to Slots 1–16.
 
 1. On the printer touchscreen, open **Settings → Network** (or **LAN Only / Access Code**) to note its **LAN IP**, **Serial Number**, and **8-character Access Code**.
-2. Run:
+2. Run in **Windows PowerShell** (or macOS/Linux terminal):
 
-```bash
-node tools/bambu-bridge/poc-probe.mjs \
-  --ip 192.168.1.50 \
-  --serial YOUR_SERIAL \
-  --access-code YOUR_8CHAR_CODE \
-  --printer X2D \
-  --save-sanitized-fixture x2d-sample.json
+```powershell
+node tools/bambu-bridge/poc-probe.mjs --ip 192.168.1.50 --serial YOUR_SERIAL --access-code YOUR_8CHAR_CODE --printer X2D --save-sanitized-fixture x2d-sample.json
 ```
 
 Repeat with `--printer A1_MINI` for your A1 Mini. The saved fixture automatically strips `ip`, `wifi`, `access_code`, `dev_id`, `serial`, `ssid`, `bssid`, and `mac`.
@@ -53,14 +48,14 @@ Repeat with `--printer A1_MINI` for your A1 Mini. The saved fixture automaticall
 1. In `/admin/printers`, create a **Bridge Token** and copy the one-time `cv3dp_b_...` string.
 2. Copy the example config (already gitignored — **never commit `bridge.config.json`**):
 
-```bash
-cp tools/bambu-bridge/bridge.config.example.json tools/bambu-bridge/bridge.config.json
+```powershell
+Copy-Item tools/bambu-bridge/bridge.config.example.json tools/bambu-bridge/bridge.config.json
 ```
 
-3. Fill in your site URL (`https://...` or `http://127.0.0.1:8787` for local dev), `bridgeToken`, and printer LAN settings.
+3. Fill in your site URL (`https://cv3dp-api-staging.ddavey6.workers.dev` for staging, or your production URL later), `bridgeToken`, `siteAccessPassword` (required only while staging is password-locked; leave `""` on production), and printer LAN settings.
 4. Start the bridge:
 
-```bash
+```powershell
 node tools/bambu-bridge/bridge.mjs tools/bambu-bridge/bridge.config.json
 ```
 
