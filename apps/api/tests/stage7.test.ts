@@ -582,5 +582,39 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
       env,
     );
     expect(apiOk.status).toBe(200);
+
+    // X-Site-Access-Password header allows Bearer-authenticated Bambu bridge pushes without weakening the gate
+    const wrongHeaderPush = await app.request(
+      'https://cv3dp-api-staging.workers.dev/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Site-Access-Password': 'wrong-password',
+          Authorization: 'Bearer cv3dp_b_dummy',
+        },
+        body: '{}',
+      },
+      env,
+    );
+    expect(wrongHeaderPush.status).toBe(401);
+    expect(await wrongHeaderPush.text()).toContain('Site access password required');
+
+    const validHeaderPush = await app.request(
+      'https://cv3dp-api-staging.workers.dev/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Site-Access-Password': 'preview-pass-test',
+          Authorization: 'Bearer cv3dp_b_dummy',
+        },
+        body: '{}',
+      },
+      env,
+    );
+    // Passes site gate and reaches Bambu Bearer token verification
+    expect(validHeaderPush.status).toBe(401);
+    expect(await validHeaderPush.text()).not.toContain('Site access password required');
   });
 });

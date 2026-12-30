@@ -220,6 +220,11 @@ async function hasValidSiteAccess(c: Context<HonoEnv>): Promise<boolean> {
     }
   }
 
+  const headerPw = c.req.header('x-site-access-password')?.trim() ?? '';
+  if (headerPw.length > 0 && (await constantTimeStringMatch(headerPw, expectedPassword))) {
+    return true;
+  }
+
   return false;
 }
 

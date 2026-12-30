@@ -1,3 +1,4 @@
+import net from 'node:net';
 import tls from 'node:tls';
 
 const textEncoder = new TextEncoder();
@@ -171,15 +172,32 @@ export function connectBambuReadOnly({
   const requestTopic = `device/${serial}/request`;
   let rxBuffer = Buffer.alloc(0);
   let pingTimer = null;
+  let pushAllFallbackTimer = null;
+  let pushAllSent = false;
   let closed = false;
 
+  const sendPushAllOnce = () => {
+    if (!requestPushAll || pushAllSent || closed || socket.destroyed) return;
+    pushAllSent = true;
+    if (pushAllFallbackTimer) {
+      clearTimeout(pushAllFallbackTimer);
+      pushAllFallbackTimer = null;
+    }
+    const pushAllPayload = JSON.stringify({
+      pushing: { sequence_id: '0', command: 'pushall' },
+    });
+    socket.write(encodePublish({ topic: requestTopic, payload: pushAllPayload }));
+  };
+
+  const tlsOptions = {
+    host: ip,
+    port,
+    rejectUnauthorized: !allowSelfSigned,
+    ...(net.isIP(ip) === 0 ? { servername: ip } : {}),
+  };
+
   const socket = tls.connect(
-    {
-      host: ip,
-      port,
-      rejectUnauthorized: !allowSelfSigned,
-      servername: ip,
-    },
+    tlsOptions,
     () => {
       const clientId = `cv3dp-ro-${Math.random().toString(16).slice(2, 10)}`;
       socket.write(
@@ -197,6 +215,10 @@ export function connectBambuReadOnly({
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
+    }
+    if (pushAllFallbackTimer) {
+      clearTimeout(pushAllFallbackTimer);
+      pushAllFallbackTimer = null;
     }
   };
 
@@ -221,15 +243,14 @@ export function connectBambuReadOnly({
         }
         socket.write(encodeSubscribe({ packetId: 1, topicFilter: reportTopic, qos: 0 }));
         if (requestPushAll) {
-          const pushAllPayload = JSON.stringify({
-            pushing: { sequence_id: '0', command: 'pushall' },
-          });
-          socket.write(encodePublish({ topic: requestTopic, payload: pushAllPayload }));
+          pushAllFallbackTimer = setTimeout(sendPushAllOnce, 1000);
         }
         pingTimer = setInterval(() => {
           if (!closed && !socket.destroyed) socket.write(encodePingReq());
         }, Math.max(10, Math.floor(keepAliveSeconds * 0.75)) * 1000);
         onConnect?.();
+      } else if (pkt.type === 'SUBACK') {
+        sendPushAllOnce();
       } else if (pkt.type === 'PUBLISH' && pkt.topic === reportTopic) {
         try {
           const parsed = JSON.parse(pkt.payload);

@@ -5,7 +5,10 @@ function parseArgs(argv) {
   const args = {};
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
-    if (!key.startsWith('--')) continue;
+    if (!key.startsWith('--')) {
+      if (!args._positional) args._positional = key;
+      continue;
+    }
     args[key.slice(2)] = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true';
   }
   return args;
@@ -30,13 +33,17 @@ function extractChangeSignature(payload) {
   });
 }
 
-async function postJson(url, token, body) {
+async function postJson(url, token, body, siteAccessPassword = '') {
+  const headers = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+  if (siteAccessPassword) {
+    headers['X-Site-Access-Password'] = siteAccessPassword;
+  }
   const res = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
   });
@@ -48,10 +55,11 @@ async function postJson(url, token, body) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const configPath = args.config || 'tools/bambu-bridge/bridge.config.json';
+const configPath = args.config || args._positional || 'tools/bambu-bridge/bridge.config.json';
 const config = JSON.parse(readFileSync(configPath, 'utf8'));
 const apiBaseUrl = String(config.apiBaseUrl || '').replace(/\/+$/, '');
 const bridgeToken = String(config.bridgeToken || '').trim();
+const siteAccessPassword = String(config.siteAccessPassword || '').trim();
 const minIntervalMs = Math.max(5000, Number(config.minPushIntervalMs || 10000));
 
 if (!apiBaseUrl || !bridgeToken || !Array.isArray(config.printers) || config.printers.length === 0) {
@@ -93,13 +101,24 @@ for (const printer of config.printers) {
         lastPushMs = now;
         lastSig = sig;
         try {
-          await postJson(`${apiBaseUrl}/api/sync/bambu/push`, bridgeToken, {
-            printerCode: code,
-            rawReport: { print: mergedPrintState },
-            reportedAt: new Date(now).toISOString(),
-            isSimulated: false,
-          });
-          console.log(`[${code}] Pushed sanitized snapshot (${mergedPrintState.gcode_state || 'UNKNOWN'}).`);
+          const result = await postJson(
+            `${apiBaseUrl}/api/sync/bambu/push`,
+            bridgeToken,
+            {
+              printerCode: code,
+              rawReport: { print: mergedPrintState },
+              reportedAt: new Date(now).toISOString(),
+              isSimulated: false,
+            },
+            siteAccessPassword,
+          );
+          const summary =
+            typeof result.spoolsMatched === 'number'
+              ? ` | spools matched=${result.spoolsMatched} created=${result.spoolsCreated ?? 0} updated=${result.spoolsUpdated ?? 0}`
+              : '';
+          console.log(
+            `[${code}] Pushed sanitized snapshot (${mergedPrintState.gcode_state || 'UNKNOWN'}${summary}).`,
+          );
         } catch (err) {
           console.error(`[${code}] Push failed: ${err.message}`);
         }
@@ -107,11 +126,16 @@ for (const printer of config.printers) {
       onError: async (err) => {
         console.error(`[${code}] MQTT error: ${err.message}`);
         try {
-          await postJson(`${apiBaseUrl}/api/sync/bambu/error`, bridgeToken, {
-            printerCode: code,
-            errorMessage: String(err.message).slice(0, 240),
-            reportedAt: new Date().toISOString(),
-          });
+          await postJson(
+            `${apiBaseUrl}/api/sync/bambu/error`,
+            bridgeToken,
+            {
+              printerCode: code,
+              errorMessage: String(err.message).slice(0, 240),
+              reportedAt: new Date().toISOString(),
+            },
+            siteAccessPassword,
+          );
         } catch {
           // ignore offline API during backoff
         }
