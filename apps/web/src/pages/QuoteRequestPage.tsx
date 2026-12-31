@@ -608,7 +608,7 @@ export function QuoteRequestPage() {
       <div className="section-header" style={{ marginBottom: 0 }}>
         <h1>Request a Free Quote</h1>
         <p className="muted">
-          Upload your 3D model files directly, send a link (MakerWorld, Printables, Thingiverse, etc.), or describe what you need. We will slice it in Bambu Studio and confirm the final CAD price.
+          Upload your ready-to-print 3D model file or paste a link from MakerWorld, Printables, or Thingiverse. We will slice it in Bambu Studio and confirm the final CAD price.
         </p>
       </div>
 
@@ -673,7 +673,7 @@ export function QuoteRequestPage() {
       )}
 
       <div className="callout callout-info">
-        <strong>Need a model?</strong> Browse popular libraries below, download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here — or simply paste the model link.
+        <strong>Need a 3D file?</strong> We print from existing 3D files and don't offer custom 3D modelling or CAD design — but there are thousands of free ready-to-print models on the libraries below. Download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here, or simply paste the model link.
         <div className="repo-links">
           <a href="https://makerworld.com" target="_blank" rel="noopener noreferrer" className="repo-link">
             MakerWorld

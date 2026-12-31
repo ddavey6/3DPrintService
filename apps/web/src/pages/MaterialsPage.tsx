@@ -314,8 +314,8 @@ export function MaterialsPage() {
           <h3>Additional Service Rates</h3>
           <ul className="spec-list">
             <li>
-              <span className="spec-label">Custom CAD design</span>
-              <span className="spec-value">{formatCad(pricing.rules.cadDesignHourlyCents)} / hr</span>
+              <span className="spec-label">3D modelling / CAD design</span>
+              <span className="spec-value">Not offered (print from your file or link)</span>
             </li>
             <li>
               <span className="spec-label">Extensive finishing &amp; assembly</span>

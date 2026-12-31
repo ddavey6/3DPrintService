@@ -46,7 +46,6 @@ export function EstimatePage() {
       filaments: [{ id: 2, materialCode: defaultMaterial, colourName: '', grams: '100' }],
     },
   ]);
-  const [cadHours, setCadHours] = useState('0');
   const [finishingHours, setFinishingHours] = useState('0');
   const [isRush, setIsRush] = useState(false);
   const [stockStatus, setStockStatus] = useState<'in_stock' | 'insufficient_stock' | 'special_order'>('in_stock');
@@ -82,12 +81,11 @@ export function EstimatePage() {
     if (
       plates.length > 1 ||
       plates.some((p) => p.filaments.length > 1) ||
-      Number(cadHours) > 0 ||
       Number(finishingHours) > 0
     ) {
       setAdvancedMode(true);
     }
-  }, [plates, cadHours, finishingHours]);
+  }, [plates, finishingHours]);
 
   const calcInput: QuoteCalculationInput = useMemo(
     () => ({
@@ -104,7 +102,7 @@ export function EstimatePage() {
           totalGrams: Math.max(0, Number(f.grams) || 0),
         })),
       })),
-      cadDesignHours: Math.max(0, Number(cadHours) || 0),
+      cadDesignHours: 0,
       finishingHours: Math.max(0, Number(finishingHours) || 0),
       isRush,
       specialOrders: [],
@@ -113,7 +111,7 @@ export function EstimatePage() {
       stockStatus,
       classification: 'instant_estimate',
     }),
-    [plates, cadHours, finishingHours, isRush, stockStatus],
+    [plates, finishingHours, isRush, stockStatus],
   );
 
   const estimate = useMemo(
@@ -508,24 +506,7 @@ export function EstimatePage() {
           <div className="panel stack">
             <h3>{advancedMode ? 'Options & Additional Services' : 'Turnaround Option'}</h3>
             {advancedMode && (
-              <div className="grid-3 align-end">
-                <div className="field">
-                  <label htmlFor="est-cad-hours">
-                    CAD Design (hrs) · {formatCad(pricing.rules.cadDesignHourlyCents)}/hr
-                  </label>
-                  <input
-                    id="est-cad-hours"
-                    className="input mono"
-                    type="number"
-                    min="0"
-                    step="0.25"
-                    value={cadHours}
-                    onChange={(e) => {
-                      clearServerVerification();
-                      setCadHours(e.target.value);
-                    }}
-                  />
-                </div>
+              <div className="grid-2 align-end">
                 <div className="field">
                   <label htmlFor="est-fin-hours">
                     Finishing / Assembly (hrs) · {formatCad(pricing.rules.finishingHourlyCents)}/hr

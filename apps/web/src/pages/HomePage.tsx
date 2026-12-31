@@ -127,7 +127,7 @@ export function HomePage() {
             <div className="step-badge step-badge-1">01</div>
             <h3>Find or Upload a Model</h3>
             <p className="small muted" style={{ marginTop: '8px' }}>
-              Upload <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> files for an instant 3D preview, or paste a link from a library below.
+              We print from ready-to-print 3D files (we don't offer custom 3D modelling or CAD design). Upload an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file for an instant 3D preview, or browse thousands of free models below and paste the link.
             </p>
             <div className="repo-links">
               <a
