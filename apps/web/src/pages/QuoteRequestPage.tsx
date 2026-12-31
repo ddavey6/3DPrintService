@@ -819,11 +819,11 @@ export function QuoteRequestPage() {
           </div>
 
           <div className="field">
-            <label htmlFor="quote-desc">Model Description / CAD Idea (required if no file or link)</label>
+            <label htmlFor="quote-desc">Model Notes / Plate or Print Profile (optional)</label>
             <textarea
               id="quote-desc"
               className="textarea"
-              placeholder="Name of the part, which plate/profile you want, or describe a custom part you need designed."
+              placeholder="E.g., name of the model, which plate/profile you want from a link, or specific parts to include."
               value={modelDescription}
               onChange={(e) => setModelDescription(e.target.value)}
             />
