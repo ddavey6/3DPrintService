@@ -11,6 +11,7 @@ import {
   modelDimensionsSchema,
   parseSlicerFile,
   publicPickupRequestSchema,
+  publicPromoValidateSchema,
   publicQuoteAcceptSchema,
   publicQuoteRequestSchema,
   quoteCalculationInputSchema,
@@ -21,6 +22,7 @@ import {
   validateUploadedModelFile,
   type OrderStatus,
   type PricingRules,
+  type PromoRuleSnapshot,
   type QuoteCalculationResult,
 } from '@cv3dp/core';
 import { Hono } from 'hono';
@@ -37,6 +39,7 @@ import {
   sha256HexBytes,
 } from '../lib/crypto.ts';
 import { notifyAdminEvent, notifyCustomerOrderEvent } from '../lib/notifications.ts';
+import { incrementPromoUsage, resolvePromoCodeForPublic } from '../lib/promo.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
 import { ensureSeeded, getActivePricingVersion, getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import { computeInventoryAndPrinterChecks, resolveEffectiveStockStatus } from '../lib/stock-matching.ts';
@@ -260,6 +263,39 @@ publicRoutes.get('/catalogue', async (c) => {
   });
 });
 
+publicRoutes.post('/promo/validate', async (c) => {
+  const ipSalt = getRequiredSessionSecret(c.env);
+  const ipH = await hashIp(c.req.raw, ipSalt);
+  const rl = await checkRateLimit(c.env.DB, `promo_validate:${ipH}`, 30, 60);
+  if (!rl.allowed) {
+    return c.json({ error: 'Too many discount code checks. Please wait a moment.' }, 429);
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  const parsed = publicPromoValidateSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return c.json({ valid: false, error: 'Enter a valid discount code.' }, 400);
+  }
+
+  const resolved = await resolvePromoCodeForPublic(c.env.DB, parsed.data.code);
+  if (!resolved.valid) {
+    return c.json({ valid: false, error: resolved.error }, 404);
+  }
+
+  return c.json({
+    valid: true,
+    code: resolved.snapshot.code,
+    discountType: resolved.snapshot.discountType,
+    summary: resolved.summary,
+  });
+});
+
 publicRoutes.post('/estimate', async (c) => {
   const ipSalt = getRequiredSessionSecret(c.env);
   const ipH = await hashIp(c.req.raw, ipSalt);
@@ -281,6 +317,21 @@ publicRoutes.post('/estimate', async (c) => {
       { error: 'Invalid estimate parameters.', issues: parsed.error.flatten().fieldErrors },
       400,
     );
+  }
+
+  let resolvedPromo: { code: string; summary: string; snapshot: PromoRuleSnapshot } | null = null;
+  let promoError: string | null = null;
+  if (parsed.data.promoCode && parsed.data.promoCode.trim()) {
+    const check = await resolvePromoCodeForPublic(c.env.DB, parsed.data.promoCode);
+    if (check.valid) {
+      resolvedPromo = {
+        code: check.snapshot.code,
+        summary: check.summary,
+        snapshot: check.snapshot,
+      };
+    } else {
+      promoError = check.error;
+    }
   }
 
   const activePricing = await getActivePricingVersion(c.env.DB);
@@ -310,15 +361,28 @@ publicRoutes.post('/estimate', async (c) => {
     );
   }
 
-  // Public endpoint always produces non-binding instant_estimate regardless of client claim.
+  // Public endpoint always produces non-binding instant_estimate and ignores client-supplied manual discounts.
   const estimate = calculateQuote(
-    { ...parsed.data, stockStatus: effectiveStockStatus, classification: 'instant_estimate' },
+    {
+      ...parsed.data,
+      discountPercent: 0,
+      discountFixedCents: 0,
+      manualAdjustmentCents: 0,
+      manualAdjustmentReason: '',
+      promoRule: resolvedPromo?.snapshot ?? null,
+      stockStatus: effectiveStockStatus,
+      classification: 'instant_estimate',
+    },
     activePricing.rules,
   );
 
   return c.json({
     pricingVersionNumber: activePricing.versionNumber,
     estimate,
+    appliedPromo: resolvedPromo
+      ? { code: resolvedPromo.code, summary: resolvedPromo.summary }
+      : null,
+    promoError,
     overallStockStatus,
     inventoryChecks: inventoryChecks.map((ck) => ({
       plateIndex: ck.plateIndex,
@@ -381,6 +445,18 @@ publicRoutes.post('/quotes', async (c) => {
     return c.json({ error: urlCheck.error ?? 'Invalid model URL.' }, 400);
   }
 
+  const rawPromoCode = (data.promoCode || data.estimateInput?.promoCode || '').trim();
+  let resolvedPromoRowId: number | null = null;
+  let resolvedPromoSnapshot: PromoRuleSnapshot | null = null;
+  if (rawPromoCode) {
+    const promoCheck = await resolvePromoCodeForPublic(c.env.DB, rawPromoCode);
+    if (!promoCheck.valid) {
+      return c.json({ error: promoCheck.error }, 400);
+    }
+    resolvedPromoRowId = promoCheck.row.id;
+    resolvedPromoSnapshot = promoCheck.snapshot;
+  }
+
   const activePricing = await getActivePricingVersion(c.env.DB);
   let estimate: QuoteCalculationResult | null = null;
   let reviewedInputJson: string | null = null;
@@ -405,6 +481,11 @@ publicRoutes.post('/quotes', async (c) => {
     );
     const serverInput = {
       ...data.estimateInput,
+      discountPercent: 0,
+      discountFixedCents: 0,
+      manualAdjustmentCents: 0,
+      manualAdjustmentReason: '',
+      promoRule: resolvedPromoSnapshot,
       isRush: data.isRush,
       stockStatus: effectiveStockStatus,
       classification: 'instant_estimate' as const,
@@ -446,6 +527,7 @@ publicRoutes.post('/quotes', async (c) => {
       specialOrders: [],
       discountPercent: 0,
       discountFixedCents: 0,
+      promoRule: resolvedPromoSnapshot,
       stockStatus: 'in_stock' as const,
       classification: 'instant_estimate' as const,
     };
@@ -491,6 +573,7 @@ publicRoutes.post('/quotes', async (c) => {
         quality_requirement, notes, is_rush,
         known_grams, known_print_minutes,
         pricing_version_id, pricing_snapshot_json,
+        promo_code, promo_snapshot_json,
         reviewed_input_json,
         estimate_json, estimated_total_cents, estimated_deposit_cents,
         ip_rights_confirmed, policy_accepted, consent_recorded_at,
@@ -503,6 +586,7 @@ publicRoutes.post('/quotes', async (c) => {
         ?13, ?14, ?15,
         ?16, ?17,
         ?18, ?19,
+        ?27, ?28,
         ?26,
         ?20, ?21, ?22,
         1, 1, ?23,
@@ -536,6 +620,8 @@ publicRoutes.post('/quotes', async (c) => {
         ipH,
         trackingTokenEnc,
         reviewedInputJson,
+        resolvedPromoSnapshot?.code ?? '',
+        resolvedPromoSnapshot ? JSON.stringify(resolvedPromoSnapshot) : null,
       )
       .run();
 
@@ -552,12 +638,22 @@ publicRoutes.post('/quotes', async (c) => {
     }
   }
 
+  if (resolvedPromoRowId !== null) {
+    await incrementPromoUsage(c.env.DB, resolvedPromoRowId);
+  }
+
   const quoteId = Number(result.meta.last_row_id);
   await c.env.DB.prepare(
     `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, note, created_at)
-     VALUES (?1, NULL, 'quote_requested', 'public', 'Customer submitted quote request.', ?2)`,
+     VALUES (?1, NULL, 'quote_requested', 'public', ?2, ?3)`,
   )
-    .bind(quoteId, now)
+    .bind(
+      quoteId,
+      resolvedPromoSnapshot
+        ? `Customer submitted quote request with discount code ${resolvedPromoSnapshot.code}.`
+        : 'Customer submitted quote request.',
+      now,
+    )
     .run();
 
   const attachmentsPending = Boolean(data.hasPendingFiles);

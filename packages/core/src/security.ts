@@ -56,6 +56,7 @@ export const BACKUP_SCHEMA_VERSION = 1;
 export const BACKUP_EXPORT_TABLES = [
   'business_settings',
   'pricing_rule_versions',
+  'promo_codes',
   'printers',
   'filament_products',
   'spools',

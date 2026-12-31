@@ -43,6 +43,22 @@ export interface SpecialOrderItem {
 
 export type QuoteClassification = 'instant_estimate' | 'reviewed_quote' | 'confirmed_order';
 
+export type PromoDiscountType = 'percent' | 'fixed_cents' | 'friends_cost';
+
+export interface PromoRuleSnapshot {
+  code: string;
+  description?: string;
+  discountType: PromoDiscountType;
+  discountPercent?: number;
+  discountFixedCents?: number;
+  /** For friends_cost: percentage of standard material rate charged (e.g. 25 => $12/100g PLA becomes $3/100g). */
+  friendsMaterialPercent?: number;
+  /** For friends_cost: machine time rate in CAD cents per hour (default 0). */
+  friendsMachineHourCents?: number;
+  /** For friends_cost: whether to waive the standard minimum order fee (default true). */
+  friendsWaiveMinimum?: boolean;
+}
+
 export interface QuoteCalculationInput {
   plates: QuotePlateInput[];
   cadDesignHours?: number;
@@ -51,6 +67,8 @@ export interface QuoteCalculationInput {
   specialOrders?: SpecialOrderItem[];
   discountPercent?: number;
   discountFixedCents?: number;
+  /** Server-resolved promo rule snapshot (never trusted directly from untrusted public clients). */
+  promoRule?: PromoRuleSnapshot | null;
   /** Signed integer CAD cents: positive increases price, negative reduces price. */
   manualAdjustmentCents?: number;
   manualAdjustmentReason?: string;
@@ -121,6 +139,8 @@ export interface QuoteCalculationResult {
   specialOrderSurchargeCents: number;
   totalProcurementCostCents: number;
   subtotalBeforeDiscountCents: number;
+  promoCode?: string;
+  promoDiscountCents?: number;
   discountCents: number;
   manualAdjustmentCents: number;
   manualAdjustmentReason: string;
@@ -355,10 +375,51 @@ export function calculateQuote(
   const subtotalBeforeDiscountCents =
     printSubtotalAfterMinCents + cadDesignCents + finishingCents + rushSurchargeCents + specialOrderSurchargeCents;
 
+  let promoDiscountCents = 0;
+  let promoCode: string | undefined;
+  const promoRule = input.promoRule ?? null;
+  if (promoRule && promoRule.code.trim()) {
+    promoCode = promoRule.code.trim().toUpperCase();
+    if (promoRule.discountType === 'percent') {
+      const pct = Math.min(100, Math.max(0, promoRule.discountPercent ?? 0));
+      promoDiscountCents = Math.round(subtotalBeforeDiscountCents * (pct / 100));
+    } else if (promoRule.discountType === 'fixed_cents') {
+      promoDiscountCents = Math.max(0, Math.floor(promoRule.discountFixedCents ?? 0));
+    } else if (promoRule.discountType === 'friends_cost') {
+      const matPct = Math.min(100, Math.max(0, promoRule.friendsMaterialPercent ?? 25));
+      const friendsMachineRate = Math.max(0, Math.floor(promoRule.friendsMachineHourCents ?? 0));
+      const waiveMin = promoRule.friendsWaiveMinimum ?? true;
+
+      let friendsMaterialCents = 0;
+      for (const line of filamentLines) {
+        const friendsRatePer100g = Math.round(line.ratePer100gCents * (matPct / 100));
+        friendsMaterialCents += Math.round((line.effectiveGrams / 100) * friendsRatePer100g);
+      }
+      const friendsMachineCents = Math.round((totalPrintMinutes / 60) * friendsMachineRate);
+      const friendsPrintBeforeMin = friendsMaterialCents + friendsMachineCents;
+      const friendsMinAdj =
+        !waiveMin && hasPrintWork && friendsPrintBeforeMin < rules.minimumOrderCents
+          ? rules.minimumOrderCents - friendsPrintBeforeMin
+          : 0;
+      const friendsPrintAfterMin = friendsPrintBeforeMin + friendsMinAdj;
+      const friendsRushCents = input.isRush
+        ? Math.round((friendsPrintAfterMin + finishingCents) * (rules.rushSurchargePercent / 100))
+        : 0;
+      const friendsSubtotal =
+        friendsPrintAfterMin + cadDesignCents + finishingCents + friendsRushCents + specialOrderSurchargeCents;
+      promoDiscountCents = Math.max(0, subtotalBeforeDiscountCents - friendsSubtotal);
+    }
+    promoDiscountCents = Math.min(subtotalBeforeDiscountCents, promoDiscountCents);
+  }
+
+  const remainingAfterPromo = Math.max(0, subtotalBeforeDiscountCents - promoDiscountCents);
   const discountPercent = Math.min(100, Math.max(0, input.discountPercent ?? 0));
-  const discountFromPercent = Math.round(subtotalBeforeDiscountCents * (discountPercent / 100));
+  const discountFromPercent = Math.round(remainingAfterPromo * (discountPercent / 100));
   const discountFixed = Math.max(0, Math.floor(input.discountFixedCents ?? 0));
-  const discountCents = Math.min(subtotalBeforeDiscountCents, discountFromPercent + discountFixed);
+  const discountCents = Math.min(
+    subtotalBeforeDiscountCents,
+    promoDiscountCents + discountFromPercent + discountFixed,
+  );
 
   const rawManualAdj =
     typeof input.manualAdjustmentCents === 'number' && Number.isFinite(input.manualAdjustmentCents)
@@ -485,6 +546,7 @@ export function calculateQuote(
     specialOrderSurchargeCents,
     totalProcurementCostCents,
     subtotalBeforeDiscountCents,
+    ...(promoCode ? { promoCode, promoDiscountCents } : {}),
     discountCents,
     manualAdjustmentCents,
     manualAdjustmentReason,

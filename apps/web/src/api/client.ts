@@ -16,6 +16,8 @@ import type {
   PaymentSummary,
   PricingRules,
   PrinterSyncHealth,
+  PromoDiscountType,
+  PromoRuleSnapshot,
   PublicBusinessSettings,
   QuoteCalculationInput,
   QuoteCalculationResult,
@@ -637,6 +639,24 @@ export interface AdminQuoteListItem {
   updatedAt: string;
 }
 
+export interface AdminPromoCodeItem {
+  id: number;
+  code: string;
+  description: string;
+  discountType: PromoDiscountType;
+  discountPercent: number;
+  discountFixedCents: number;
+  friendsMaterialPercent: number;
+  friendsMachineHourCents: number;
+  friendsWaiveMinimum: boolean;
+  isActive: boolean;
+  maxUses: number | null;
+  timesUsed: number;
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AdminQuoteDetail {
   quote: {
     id: number;
@@ -661,6 +681,8 @@ export interface AdminQuoteDetail {
     pricingVersionId: number;
     pricingVersionNumber: number;
     pricingSnapshot: PricingRules;
+    promoCode?: string;
+    promoSnapshot?: PromoRuleSnapshot | null;
     estimate: QuoteCalculationResult | null;
     reviewedInput: { input: QuoteCalculationInput; filamentProductIds?: Array<number | null> } | null;
     approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
@@ -932,10 +954,19 @@ export const api = {
       `/api/public/catalogue${suffix}`,
     );
   },
-  calculateEstimate: (input: QuoteCalculationInput) =>
+  validatePromoCode: (code: string) =>
+    apiRequest<{
+      valid: boolean;
+      code: string;
+      discountType: PromoDiscountType;
+      summary: string;
+    }>('/api/public/promo/validate', { method: 'POST', body: JSON.stringify({ code }) }),
+  calculateEstimate: (input: QuoteCalculationInput & { promoCode?: string }) =>
     apiRequest<{
       pricingVersionNumber: number;
       estimate: QuoteCalculationResult;
+      appliedPromo?: { code: string; summary: string } | null;
+      promoError?: string | null;
       overallStockStatus?: 'in_stock' | 'insufficient_stock' | 'special_order';
       inventoryChecks?: InventoryCheckLine[];
     }>('/api/public/estimate', { method: 'POST', body: JSON.stringify(input) }),
@@ -992,6 +1023,47 @@ export const api = {
     apiRequest<{ active: AdminPricingResponse['active'] }>('/api/admin/pricing', {
       method: 'PUT',
       body: JSON.stringify({ rules, notes }),
+    }),
+  listPromoCodes: () => apiRequest<{ items: AdminPromoCodeItem[] }>('/api/admin/promo-codes'),
+  createPromoCode: (payload: {
+    code: string;
+    description?: string;
+    discountType: PromoDiscountType;
+    discountPercent?: number;
+    discountFixedCents?: number;
+    friendsMaterialPercent?: number;
+    friendsMachineHourCents?: number;
+    friendsWaiveMinimum?: boolean;
+    isActive?: boolean;
+    maxUses?: number | null;
+    expiresAt?: string | null;
+  }) =>
+    apiRequest<{ item: AdminPromoCodeItem }>('/api/admin/promo-codes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePromoCode: (
+    id: number,
+    payload: {
+      description?: string;
+      discountType?: PromoDiscountType;
+      discountPercent?: number;
+      discountFixedCents?: number;
+      friendsMaterialPercent?: number;
+      friendsMachineHourCents?: number;
+      friendsWaiveMinimum?: boolean;
+      isActive?: boolean;
+      maxUses?: number | null;
+      expiresAt?: string | null;
+    },
+  ) =>
+    apiRequest<{ item: AdminPromoCodeItem }>(`/api/admin/promo-codes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deletePromoCode: (id: number) =>
+    apiRequest<{ ok: boolean; id: number }>(`/api/admin/promo-codes/${id}`, {
+      method: 'DELETE',
     }),
   getSettings: () => apiRequest<{ settings: BusinessSettings }>('/api/admin/settings'),
   saveSettings: (settings: BusinessSettings) =>
@@ -1202,6 +1274,7 @@ export const api = {
       assignedPrinterId?: number | null;
       saveAsPrepared?: boolean;
       filamentProductIds?: Array<number | null>;
+      promoCode?: string | null;
       slicerImport?: {
         sourceType: 'sliced_3mf' | 'unsliced_3mf' | 'gcode' | 'screenshot_ocr' | 'manual';
         filename?: string;
@@ -1230,6 +1303,7 @@ export const api = {
       input?: QuoteCalculationInput;
       assignedPrinterId?: number | null;
       filamentProductIds?: Array<number | null>;
+      promoCode?: string | null;
       expiryDays?: number;
       publicNote?: string;
       showFilamentBreakdown?: boolean;

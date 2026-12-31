@@ -59,6 +59,10 @@ export function EstimatePage() {
   const [verifying, setVerifying] = useState(false);
   const [advancedMode, setAdvancedMode] = useState(false);
   const [verifyRetrySeq, setVerifyRetrySeq] = useState(0);
+  const [promoInput, setPromoInput] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<{ code: string; summary: string } | null>(null);
+  const [promoStatusError, setPromoStatusError] = useState<string | null>(null);
+  const [promoChecking, setPromoChecking] = useState(false);
 
   const loadCatalogue = () => {
     api
@@ -119,7 +123,39 @@ export function EstimatePage() {
     [calcInput, pricing.rules],
   );
 
-  const calcSignature = JSON.stringify(calcInput);
+  const appliedPromoCode = appliedPromo?.code ?? '';
+  const calcSignature = JSON.stringify({ ...calcInput, promoCode: appliedPromoCode });
+
+  const handleApplyPromo = async () => {
+    const cleaned = promoInput.trim().toUpperCase();
+    if (!cleaned) {
+      setPromoStatusError('Enter a discount code.');
+      return;
+    }
+    setPromoChecking(true);
+    setPromoStatusError(null);
+    try {
+      const res = await api.validatePromoCode(cleaned);
+      if (res.valid) {
+        setAppliedPromo({ code: res.code, summary: res.summary });
+        setPromoInput(res.code);
+      } else {
+        setAppliedPromo(null);
+        setPromoStatusError('Invalid or expired discount code.');
+      }
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoStatusError(err instanceof Error ? err.message : 'Invalid or expired discount code.');
+    } finally {
+      setPromoChecking(false);
+    }
+  };
+
+  const handleRemovePromo = () => {
+    setAppliedPromo(null);
+    setPromoInput('');
+    setPromoStatusError(null);
+  };
 
   // Debounced automatic server verification (400 ms) whenever live API is reachable
   useEffect(() => {
@@ -129,11 +165,14 @@ export function EstimatePage() {
       setVerifying(true);
       setVerifyError(null);
       api
-        .calculateEstimate(calcInput)
+        .calculateEstimate(appliedPromoCode ? { ...calcInput, promoCode: appliedPromoCode } : calcInput)
         .then((res) => {
           if (cancelled) return;
           setServerVerified(res.estimate);
           setDetectedStockStatus(res.overallStockStatus ?? null);
+          if (res.promoError) {
+            setPromoStatusError(res.promoError);
+          }
         })
         .catch((err) => {
           if (cancelled) return;
@@ -250,12 +289,14 @@ export function EstimatePage() {
     prefillParams.set('minutes', String(shownEstimate.totalPrintMinutes));
   }
   if (isRush) prefillParams.set('rush', '1');
+  if (appliedPromo) prefillParams.set('promo', appliedPromo.code);
 
   const estimateTransfer = {
     calcInput: detectedStockStatus
       ? { ...calcInput, stockStatus: detectedStockStatus }
       : calcInput,
     summary: shownEstimate,
+    ...(appliedPromo ? { promoCode: appliedPromo.code, promoSummary: appliedPromo.summary } : {}),
   };
 
   return (
@@ -605,6 +646,14 @@ export function EstimatePage() {
                 <span className="mono">{formatCad(shownEstimate.rushSurchargeCents)}</span>
               </div>
             )}
+            {shownEstimate.discountCents > 0 && (
+              <div id="est-discount-line" className="summary-line">
+                <span className="muted">
+                  Discount{shownEstimate.promoCode ? ` (${shownEstimate.promoCode})` : ''}
+                </span>
+                <span className="mono">-{formatCad(shownEstimate.discountCents)}</span>
+              </div>
+            )}
             {shownEstimate.gstCents > 0 && (
               <div className="summary-line">
                 <span className="muted">GST ({pricing.rules.gstRatePercent}%)</span>
@@ -635,6 +684,57 @@ export function EstimatePage() {
               <span className="muted">Est. balance at pickup</span>
               <span className="mono">{formatCad(shownEstimate.balanceAtPickupCents)}</span>
             </div>
+          </div>
+
+          <div className="panel-subtle stack-sm" style={{ marginTop: '4px' }}>
+            <label htmlFor="est-promo-code" className="xsmall" style={{ fontWeight: 700 }}>
+              Have a discount code?
+            </label>
+            {appliedPromo ? (
+              <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                <span className="xsmall">
+                  <span className="badge badge-ok mono">{appliedPromo.code}</span>{' '}
+                  <span className="muted">{appliedPromo.summary}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={handleRemovePromo}
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="row" style={{ gap: '8px' }}>
+                <input
+                  id="est-promo-code"
+                  className="input mono"
+                  type="text"
+                  placeholder="Enter code"
+                  value={promoInput}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value.toUpperCase());
+                    if (promoStatusError) setPromoStatusError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleApplyPromo();
+                    }
+                  }}
+                />
+                <button
+                  id="est-promo-apply-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleApplyPromo()}
+                  disabled={promoChecking}
+                >
+                  {promoChecking ? 'Checking...' : 'Apply'}
+                </button>
+              </div>
+            )}
+            {promoStatusError && <p className="xsmall" style={{ color: 'var(--danger)', margin: 0 }}>{promoStatusError}</p>}
           </div>
 
           <p className="xsmall muted">

@@ -159,6 +159,14 @@ export const specialOrderItemSchema = z.object({
   customSurchargeCents: z.number().int().min(0).max(1000000).optional(),
 });
 
+export const promoDiscountTypeSchema = z.enum(['percent', 'fixed_cents', 'friends_cost']);
+
+export const promoCodeStringSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z0-9_-]{2,32}$/, 'Promo code must be 2-32 letters, numbers, hyphens, or underscores.');
+
 export const quoteCalculationInputSchema = z.object({
   plates: z.array(quotePlateSchema).min(1).max(50),
   cadDesignHours: z.number().min(0).max(500).default(0),
@@ -169,6 +177,7 @@ export const quoteCalculationInputSchema = z.object({
   discountFixedCents: z.number().int().min(0).max(10000000).default(0),
   manualAdjustmentCents: z.number().int().min(-10000000).max(10000000).default(0),
   manualAdjustmentReason: z.string().trim().max(300).optional().default(''),
+  promoCode: z.string().trim().max(32).optional().default(''),
   stockStatus: z.enum(['in_stock', 'insufficient_stock', 'special_order']).default('in_stock'),
   classification: z.enum(['instant_estimate', 'reviewed_quote', 'confirmed_order']).default('instant_estimate'),
 });
@@ -279,6 +288,7 @@ export const publicQuoteRequestSchema = z
     isRush: z.boolean().default(false),
     knownGrams: z.number().min(0).max(50000).optional(),
     knownPrintMinutes: z.number().min(0).max(100000).optional(),
+    promoCode: z.string().trim().max(32).optional().default(''),
     estimateInput: quoteCalculationInputSchema.optional(),
     ipRightsConfirmed: z.literal(true, {
       errorMap: () => ({ message: 'Please confirm you have permission to print this model.' }),
@@ -331,6 +341,7 @@ export const adminQuoteRecalculateSchema = z.object({
   assignedPrinterId: z.number().int().positive().nullable().optional(),
   saveAsPrepared: z.boolean().optional().default(false),
   filamentProductIds: z.array(z.number().int().positive().nullable()).max(100).optional(),
+  promoCode: z.string().trim().max(32).nullable().optional(),
   slicerImport: slicerImportRecordSchema.optional(),
 });
 
@@ -338,10 +349,42 @@ export const adminQuoteApproveSchema = z.object({
   input: quoteCalculationInputSchema.optional(),
   assignedPrinterId: z.number().int().positive().nullable().optional(),
   filamentProductIds: z.array(z.number().int().positive().nullable()).max(100).optional(),
+  promoCode: z.string().trim().max(32).nullable().optional(),
   expiryDays: z.number().int().min(1).max(60).optional().default(14),
   publicNote: z.string().max(1000).optional().default(''),
   showFilamentBreakdown: z.boolean().optional().default(false),
   allowProcurementExceedsTotal: z.boolean().optional().default(false),
+});
+
+export const publicPromoValidateSchema = z.object({
+  code: z.string().trim().min(1, 'Enter a discount code.').max(32),
+});
+
+export const adminPromoCodeCreateSchema = z.object({
+  code: promoCodeStringSchema,
+  description: z.string().trim().max(200).optional().default(''),
+  discountType: promoDiscountTypeSchema,
+  discountPercent: z.number().min(0).max(100).optional().default(0),
+  discountFixedCents: z.number().int().min(0).max(10_000_000).optional().default(0),
+  friendsMaterialPercent: z.number().min(0).max(100).optional().default(25),
+  friendsMachineHourCents: z.number().int().min(0).max(50_000).optional().default(0),
+  friendsWaiveMinimum: z.boolean().optional().default(true),
+  isActive: z.boolean().optional().default(true),
+  maxUses: z.number().int().positive().max(1_000_000).nullable().optional().default(null),
+  expiresAt: z.string().trim().max(64).nullable().optional().default(null),
+});
+
+export const adminPromoCodeUpdateSchema = z.object({
+  description: z.string().trim().max(200).optional(),
+  discountType: promoDiscountTypeSchema.optional(),
+  discountPercent: z.number().min(0).max(100).optional(),
+  discountFixedCents: z.number().int().min(0).max(10_000_000).optional(),
+  friendsMaterialPercent: z.number().min(0).max(100).optional(),
+  friendsMachineHourCents: z.number().int().min(0).max(50_000).optional(),
+  friendsWaiveMinimum: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  maxUses: z.number().int().positive().max(1_000_000).nullable().optional(),
+  expiresAt: z.string().trim().max(64).nullable().optional(),
 });
 
 export const adminQuoteBreakdownToggleSchema = z.object({

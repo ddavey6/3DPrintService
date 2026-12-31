@@ -26,6 +26,7 @@ const EXPORT_QUERIES: Record<BackupExportTableName, string> = {
     'SELECT id, settings_json, updated_by_user_id, updated_at FROM business_settings ORDER BY id ASC',
   pricing_rule_versions:
     'SELECT id, version_number, rules_json, notes, created_by_user_id, created_at FROM pricing_rule_versions ORDER BY id ASC',
+  promo_codes: 'SELECT * FROM promo_codes ORDER BY id ASC',
   printers: 'SELECT * FROM printers ORDER BY id ASC',
   filament_products: 'SELECT * FROM filament_products ORDER BY id ASC',
   spools: 'SELECT * FROM spools ORDER BY id ASC',
@@ -35,7 +36,8 @@ const EXPORT_QUERIES: Record<BackupExportTableName, string> = {
                   external_model_url, model_repository, model_description, materials_json,
                   quantity, dimensions_scale, intended_use, quality_requirement, notes,
                   is_rush, known_grams, known_print_minutes, pricing_version_id,
-                  pricing_snapshot_json, estimate_json, estimated_total_cents,
+                  pricing_snapshot_json, promo_code, promo_snapshot_json,
+                  estimate_json, estimated_total_cents,
                   estimated_deposit_cents, reviewed_input_json, approved_quote_json,
                   approved_total_cents, approved_deposit_cents, approved_at,
                   quote_expires_at, accepted_at, deposit_confirmed_at,

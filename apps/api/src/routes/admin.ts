@@ -44,6 +44,7 @@ import { bambuAdminRoutes } from './bambu.ts';
 import { financeRoutes } from './finance.ts';
 import { inventoryRoutes } from './inventory.ts';
 import { checkDepositGateForQuote, orderRoutes } from './orders.ts';
+import { promoRoutes } from './promo.ts';
 import { workbenchRoutes } from './workbench.ts';
 
 const SESSION_COOKIE_NAME = 'cv3dp_admin_session';
@@ -322,6 +323,7 @@ adminRoutes.route('/', orderRoutes);
 adminRoutes.route('/', bambuAdminRoutes);
 adminRoutes.route('/', financeRoutes);
 adminRoutes.route('/', backupRoutes);
+adminRoutes.route('/', promoRoutes);
 
 adminRoutes.get('/dashboard', async (c) => {
   const nowIso = new Date().toISOString();
@@ -772,6 +774,8 @@ adminRoutes.get('/quotes/:id', async (c) => {
       pricingVersionId: row.pricing_version_id,
       pricingVersionNumber: row.pricing_version_number,
       pricingSnapshot,
+      promoCode: typeof row.promo_code === 'string' ? row.promo_code : '',
+      promoSnapshot: row.promo_snapshot_json ? JSON.parse(String(row.promo_snapshot_json)) : null,
       estimate: estimateObj,
       reviewedInput: reviewedInputObj,
       approvedQuote: approvedQuoteObj,

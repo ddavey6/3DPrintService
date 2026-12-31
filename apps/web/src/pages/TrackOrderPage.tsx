@@ -508,7 +508,9 @@ export function TrackOrderPage() {
                 )}
                 {data.approvedQuote.discountCents > 0 && (
                   <div className="summary-line small">
-                    <span>Discount</span>
+                    <span>
+                      Discount{data.approvedQuote.promoCode ? ` (${data.approvedQuote.promoCode})` : ''}
+                    </span>
                     <span className="mono">-{formatCad(data.approvedQuote.discountCents)}</span>
                   </div>
                 )}

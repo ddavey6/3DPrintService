@@ -371,6 +371,80 @@ describe('calculateQuote — special order, services, rush, discounts, BC tax & 
     expect(floored.grandTotalCents).toBe(0);
     expect(floored.depositCents).toBe(0);
   });
+
+  it('applies percentage, fixed-dollar, and Friends & Family near-cost promo rules accurately', () => {
+    // 100g PLA Basic ($12) + 4h machine ($8) = $20.00 standard
+    const pctPromo = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
+        promoRule: { code: 'LOCAL20', discountType: 'percent', discountPercent: 20 },
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(pctPromo.promoCode).toBe('LOCAL20');
+    expect(pctPromo.promoDiscountCents).toBe(400);
+    expect(pctPromo.discountCents).toBe(400);
+    expect(pctPromo.grandTotalCents).toBe(1600);
+
+    const fixedPromo = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
+        promoRule: { code: 'FIVEOFF', discountType: 'fixed_cents', discountFixedCents: 500 },
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(fixedPromo.promoCode).toBe('FIVEOFF');
+    expect(fixedPromo.discountCents).toBe(500);
+    expect(fixedPromo.grandTotalCents).toBe(1500);
+
+    // Friends & Family: 25% of $12/100g PLA = $3.00/100g, $0/hr machine, waive $15 min
+    const friendsPla = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
+        promoRule: {
+          code: 'FRIENDS',
+          discountType: 'friends_cost',
+          friendsMaterialPercent: 25,
+          friendsMachineHourCents: 0,
+          friendsWaiveMinimum: true,
+        },
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(friendsPla.promoCode).toBe('FRIENDS');
+    expect(friendsPla.promoDiscountCents).toBe(1700);
+    expect(friendsPla.grandTotalCents).toBe(300); // Exactly $3.00 for 100g PLA
+    expect(friendsPla.depositCents).toBe(300); // Deposit capped at grand total
+
+    // Friends & Family scales safely for PA-CF ($45/100g * 25% = $11.25/100g)
+    const friendsPacf = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 120, filaments: [{ materialCode: 'PA_CF', totalGrams: 100 }] }],
+        promoRule: {
+          code: 'FRIENDS',
+          discountType: 'friends_cost',
+          friendsMaterialPercent: 25,
+          friendsMachineHourCents: 0,
+          friendsWaiveMinimum: true,
+        },
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(friendsPacf.grandTotalCents).toBe(1125); // $11.25
+
+    // Combining promo + custom admin $1 off
+    const combined = calculateQuote(
+      {
+        plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
+        promoRule: { code: 'LOCAL20', discountType: 'percent', discountPercent: 20 },
+        discountFixedCents: 100,
+      },
+      DEFAULT_PRICING_RULES,
+    );
+    expect(combined.promoDiscountCents).toBe(400);
+    expect(combined.discountCents).toBe(500);
+    expect(combined.grandTotalCents).toBe(1500);
+  });
 });
 
 describe('validateExternalModelUrl', () => {

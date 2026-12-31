@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react';
-import { formatCad, type PricingRules } from '@cv3dp/core';
-import { api, type AdminPricingResponse } from '../../api/client.ts';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  calculateQuote,
+  formatCad,
+  type PricingRules,
+  type PromoDiscountType,
+} from '@cv3dp/core';
+import { api, type AdminPricingResponse, type AdminPromoCodeItem } from '../../api/client.ts';
 import { usePublicConfig } from '../../context/ConfigContext.tsx';
 
 function centsToDollars(cents: number): string {
@@ -22,6 +27,32 @@ export function AdminPricingPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Promo & Discount Codes state
+  const [promoCodes, setPromoCodes] = useState<AdminPromoCodeItem[]>([]);
+  const [promoLoading, setPromoLoading] = useState(true);
+  const [promoSaving, setPromoSaving] = useState(false);
+  const [promoMsg, setPromoMsg] = useState<string | null>(null);
+  const [promoErr, setPromoErr] = useState<string | null>(null);
+  const [newCode, setNewCode] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newType, setNewType] = useState<PromoDiscountType>('friends_cost');
+  const [newPct, setNewPct] = useState('15');
+  const [newFixedDollars, setNewFixedDollars] = useState('5.00');
+  const [newFriendsMatPct, setNewFriendsMatPct] = useState('25');
+  const [newFriendsMachineDollars, setNewFriendsMachineDollars] = useState('0.00');
+  const [newFriendsWaiveMin, setNewFriendsWaiveMin] = useState(true);
+  const [newMaxUses, setNewMaxUses] = useState('');
+  const [newExpiresAt, setNewExpiresAt] = useState('');
+
+  const loadPromoCodes = () => {
+    setPromoLoading(true);
+    api
+      .listPromoCodes()
+      .then((res) => setPromoCodes(res.items))
+      .catch((err) => setPromoErr(err instanceof Error ? err.message : 'Unable to load promo codes.'))
+      .finally(() => setPromoLoading(false));
+  };
+
   useEffect(() => {
     api
       .getPricing()
@@ -30,7 +61,108 @@ export function AdminPricingPage() {
         setRules(res.active.rules);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load pricing.'));
+    loadPromoCodes();
   }, []);
+
+  const friendsPreview = useMemo(() => {
+    if (!rules) return null;
+    const pla = rules.materials.find((m) => m.code === 'PLA_BASIC') ?? rules.materials[0];
+    if (!pla) return null;
+    const matPct = Math.min(100, Math.max(0, Number(newFriendsMatPct) || 0));
+    const machCents = dollarsToCents(newFriendsMachineDollars);
+    const standard = calculateQuote(
+      {
+        plates: [{ copies: 1, printTimeMinutes: 240, filaments: [{ materialCode: pla.code, totalGrams: 100 }] }],
+        stockStatus: 'in_stock',
+      },
+      rules,
+    );
+    const friends = calculateQuote(
+      {
+        plates: [{ copies: 1, printTimeMinutes: 240, filaments: [{ materialCode: pla.code, totalGrams: 100 }] }],
+        promoRule: {
+          code: 'PREVIEW',
+          discountType: 'friends_cost',
+          friendsMaterialPercent: matPct,
+          friendsMachineHourCents: machCents,
+          friendsWaiveMinimum: newFriendsWaiveMin,
+        },
+        stockStatus: 'in_stock',
+      },
+      rules,
+    );
+    const plaFriendsRate = Math.round(pla.ratePer100gCents * (matPct / 100));
+    return {
+      plaName: pla.name,
+      plaStandardRate: pla.ratePer100gCents,
+      plaFriendsRate,
+      standardTotal: standard.grandTotalCents,
+      friendsTotal: friends.grandTotalCents,
+    };
+  }, [rules, newFriendsMatPct, newFriendsMachineDollars, newFriendsWaiveMin]);
+
+  const handleCreatePromo = async () => {
+    const cleanedCode = newCode.trim().toUpperCase();
+    if (!cleanedCode) {
+      setPromoErr('Enter a code name (for example, FRIENDS or LOCAL10).');
+      return;
+    }
+    setPromoSaving(true);
+    setPromoMsg(null);
+    setPromoErr(null);
+    try {
+      const res = await api.createPromoCode({
+        code: cleanedCode,
+        description: newDesc.trim(),
+        discountType: newType,
+        discountPercent: newType === 'percent' ? Number(newPct) || 0 : 0,
+        discountFixedCents: newType === 'fixed_cents' ? dollarsToCents(newFixedDollars) : 0,
+        friendsMaterialPercent: newType === 'friends_cost' ? Number(newFriendsMatPct) || 0 : 25,
+        friendsMachineHourCents: newType === 'friends_cost' ? dollarsToCents(newFriendsMachineDollars) : 0,
+        friendsWaiveMinimum: newType === 'friends_cost' ? newFriendsWaiveMin : true,
+        isActive: true,
+        maxUses: newMaxUses.trim() ? Math.max(1, Math.floor(Number(newMaxUses))) : null,
+        expiresAt: newExpiresAt.trim() ? `${newExpiresAt.trim()}T23:59:59.000Z` : null,
+      });
+      setPromoCodes((prev) => [res.item, ...prev]);
+      setNewCode('');
+      setNewDesc('');
+      setNewMaxUses('');
+      setNewExpiresAt('');
+      setPromoMsg(`Created discount code "${res.item.code}". Customers can apply it immediately.`);
+    } catch (err) {
+      setPromoErr(err instanceof Error ? err.message : 'Unable to create discount code.');
+    } finally {
+      setPromoSaving(false);
+    }
+  };
+
+  const handleTogglePromo = async (item: AdminPromoCodeItem) => {
+    setPromoMsg(null);
+    setPromoErr(null);
+    try {
+      const res = await api.updatePromoCode(item.id, { isActive: !item.isActive });
+      setPromoCodes((prev) => prev.map((p) => (p.id === item.id ? res.item : p)));
+      setPromoMsg(`${res.item.code} is now ${res.item.isActive ? 'Active' : 'Paused'}.`);
+    } catch (err) {
+      setPromoErr(err instanceof Error ? err.message : 'Unable to update promo code.');
+    }
+  };
+
+  const handleDeletePromo = async (item: AdminPromoCodeItem) => {
+    if (!window.confirm(`Delete discount code "${item.code}"? Past quotes that already used it keep their locked price.`)) {
+      return;
+    }
+    setPromoMsg(null);
+    setPromoErr(null);
+    try {
+      await api.deletePromoCode(item.id);
+      setPromoCodes((prev) => prev.filter((p) => p.id !== item.id));
+      setPromoMsg(`Deleted discount code "${item.code}".`);
+    } catch (err) {
+      setPromoErr(err instanceof Error ? err.message : 'Unable to delete promo code.');
+    }
+  };
 
   const handleSave = async () => {
     if (!rules) return;
@@ -68,6 +200,7 @@ export function AdminPricingPage() {
       </div>
 
       <nav className="section-jump-pills" aria-label="Pricing sections">
+        <a href="#pricing-promos" className="chip">Promo Codes</a>
         <a href="#pricing-core" className="chip">Core Rates</a>
         <a href="#pricing-deposits" className="chip">Deposits &amp; Taxes</a>
         <a href="#pricing-materials" className="chip">Material Rates</a>
@@ -75,6 +208,234 @@ export function AdminPricingPage() {
 
       {message && <div id="pricing-save-msg" className="callout callout-ok small">{message}</div>}
       {error && <div className="callout callout-danger small">{error}</div>}
+
+      <div id="pricing-promos" className="panel stack">
+        <div>
+          <h2>Promo &amp; Discount Codes</h2>
+          <p className="small muted">
+            Create percentage discounts, fixed dollar-off codes, or a <strong>Friends &amp; Family (Near-Cost)</strong> code that charges just above filament cost across all materials.
+          </p>
+        </div>
+
+        {promoMsg && <div className="callout callout-ok small">{promoMsg}</div>}
+        {promoErr && <div className="callout callout-danger small">{promoErr}</div>}
+
+        <div className="panel-subtle stack-sm">
+          <div className="small" style={{ fontWeight: 700 }}>Create New Code</div>
+          <div className="grid-3">
+            <div className="field">
+              <label htmlFor="promo-new-code">Code *</label>
+              <input
+                id="promo-new-code"
+                className="input mono"
+                placeholder="e.g. FRIENDS or LOCAL15"
+                value={newCode}
+                onChange={(e) => setNewCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="promo-new-type">Discount Type</label>
+              <select
+                id="promo-new-type"
+                className="select"
+                value={newType}
+                onChange={(e) => setNewType(e.target.value as PromoDiscountType)}
+              >
+                <option value="friends_cost">Friends &amp; Family (Near-Cost)</option>
+                <option value="percent">Percentage Off (%)</option>
+                <option value="fixed_cents">Fixed Dollar Off ($ CAD)</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="promo-new-desc">Customer Label (optional)</label>
+              <input
+                id="promo-new-desc"
+                className="input"
+                placeholder="e.g. Friends & Family rate"
+                value={newDesc}
+                onChange={(e) => setNewDesc(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {newType === 'percent' && (
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor="promo-new-pct">Discount (%)</label>
+                <input
+                  id="promo-new-pct"
+                  className="input mono"
+                  type="number"
+                  min="1"
+                  max="100"
+                  step="1"
+                  value={newPct}
+                  onChange={(e) => setNewPct(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {newType === 'fixed_cents' && (
+            <div className="grid-3">
+              <div className="field">
+                <label htmlFor="promo-new-fixed">Discount ($ CAD)</label>
+                <input
+                  id="promo-new-fixed"
+                  className="input mono"
+                  type="number"
+                  min="0.50"
+                  step="0.50"
+                  value={newFixedDollars}
+                  onChange={(e) => setNewFixedDollars(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {newType === 'friends_cost' && (
+            <div className="stack-sm">
+              <div className="grid-3">
+                <div className="field">
+                  <label htmlFor="promo-friends-mat-pct">Material rate (% of standard)</label>
+                  <input
+                    id="promo-friends-mat-pct"
+                    className="input mono"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value={newFriendsMatPct}
+                    onChange={(e) => setNewFriendsMatPct(e.target.value)}
+                  />
+                  <span className="xsmall muted">
+                    25% turns $12/100g PLA into $3.00/100g and scales safely for pricier filaments.
+                  </span>
+                </div>
+                <div className="field">
+                  <label htmlFor="promo-friends-mach">Machine time ($ / hr)</label>
+                  <input
+                    id="promo-friends-mach"
+                    className="input mono"
+                    type="number"
+                    min="0"
+                    step="0.25"
+                    value={newFriendsMachineDollars}
+                    onChange={(e) => setNewFriendsMachineDollars(e.target.value)}
+                  />
+                  <span className="xsmall muted">$0.00/hr waives printer time for friends.</span>
+                </div>
+                <label className="checkbox-row" style={{ alignSelf: 'center', minHeight: '42px', padding: 0 }}>
+                  <input
+                    id="promo-friends-waive-min"
+                    type="checkbox"
+                    checked={newFriendsWaiveMin}
+                    onChange={(e) => setNewFriendsWaiveMin(e.target.checked)}
+                  />
+                  <span className="small">Waive {formatCad(rules.minimumOrderCents)} minimum order</span>
+                </label>
+              </div>
+              {friendsPreview && (
+                <div className="callout callout-info xsmall">
+                  <strong>Live Preview:</strong> {friendsPreview.plaName} rate becomes{' '}
+                  <strong className="mono">{formatCad(friendsPreview.plaFriendsRate)}/100g</strong> (normally{' '}
+                  {formatCad(friendsPreview.plaStandardRate)}/100g). Example 100g + 4h print:{' '}
+                  <strong className="mono">{formatCad(friendsPreview.friendsTotal)}</strong> instead of{' '}
+                  <span className="mono">{formatCad(friendsPreview.standardTotal)}</span>.
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid-3">
+            <div className="field">
+              <label htmlFor="promo-new-max-uses">Max Uses (blank = unlimited)</label>
+              <input
+                id="promo-new-max-uses"
+                className="input mono"
+                type="number"
+                min="1"
+                step="1"
+                placeholder="Unlimited"
+                value={newMaxUses}
+                onChange={(e) => setNewMaxUses(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="promo-new-expires">Expiry Date (optional)</label>
+              <input
+                id="promo-new-expires"
+                className="input"
+                type="date"
+                value={newExpiresAt}
+                onChange={(e) => setNewExpiresAt(e.target.value)}
+              />
+            </div>
+            <div style={{ alignSelf: 'end' }}>
+              <button
+                id="promo-create-btn"
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void handleCreatePromo()}
+                disabled={promoSaving}
+              >
+                {promoSaving ? 'Creating...' : 'Create Discount Code'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {promoLoading ? (
+          <p className="xsmall muted">Loading discount codes...</p>
+        ) : promoCodes.length === 0 ? (
+          <p className="xsmall muted">No discount codes created yet. Create one above (for example, FRIENDS at 25% material / $0 machine time).</p>
+        ) : (
+          <div className="stack-sm">
+            {promoCodes.map((p) => {
+              const summaryText =
+                p.discountType === 'percent'
+                  ? `${p.discountPercent}% off`
+                  : p.discountType === 'fixed_cents'
+                    ? `${formatCad(p.discountFixedCents)} off`
+                    : `Friends Near-Cost (${p.friendsMaterialPercent}% material, ${formatCad(p.friendsMachineHourCents)}/hr${p.friendsWaiveMinimum ? ', min waived' : ''})`;
+              return (
+                <div key={p.id} className="panel-subtle row-between" style={{ flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <div className="row" style={{ gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <strong className="mono">{p.code}</strong>
+                      <span className={`badge ${p.isActive ? 'badge-ok' : 'badge-neutral'}`}>
+                        {p.isActive ? 'Active' : 'Paused'}
+                      </span>
+                      <span className="small">{summaryText}</span>
+                    </div>
+                    <div className="xsmall muted">
+                      {p.description ? `${p.description} · ` : ''}
+                      Used {p.timesUsed}{p.maxUses ? ` / ${p.maxUses}` : ''} times
+                      {p.expiresAt ? ` · Expires ${p.expiresAt.slice(0, 10)}` : ''}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: '6px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleTogglePromo(p)}
+                    >
+                      {p.isActive ? 'Pause' : 'Activate'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleDeletePromo(p)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       <div id="pricing-core" className="panel stack">
         <h2>Core Rates &amp; Surcharges (CAD)</h2>
