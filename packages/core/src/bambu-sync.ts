@@ -128,6 +128,7 @@ export const normalizedTraySchema = z.object({
   subBrands: z.string().trim().max(80),
   materialCode: z.string().trim().max(40),
   colourHex: z.string().trim().max(16),
+  colourHexes: z.array(z.string().trim().max(16)).max(8).optional(),
   nominalWeightG: z.number().positive().max(25000).nullable(),
   remainPercent: z.number().min(0).max(100).nullable(),
   estimatedGrams: z.number().min(0).max(25000).nullable(),
@@ -227,7 +228,15 @@ function parseTrayObject(
     typeof tray.tray_sub_brands === 'string' ? tray.tray_sub_brands.trim().slice(0, 80) : '';
   const rawRemain = toFiniteNum(tray.remain);
   const rfidUid = normalizeBambuRfidUid(tray);
-  const colourHex = normalizeBambuHex(tray.tray_color);
+  const rawCols = Array.isArray(tray.cols) ? tray.cols : [];
+  const parsedCols: string[] = [];
+  for (const col of rawCols) {
+    const h = normalizeBambuHex(col);
+    if (h && !parsedCols.includes(h)) parsedCols.push(h);
+  }
+  const colourHex = normalizeBambuHex(tray.tray_color) || parsedCols[0] || '';
+  const colourHexes =
+    parsedCols.length > 0 ? parsedCols : colourHex ? [colourHex] : [];
 
   // Critical three-state remain check:
   // absent remain + empty tray_type => empty slot (NOT 0% remaining!).
@@ -243,6 +252,7 @@ function parseTrayObject(
       subBrands: '',
       materialCode: '',
       colourHex: '',
+      colourHexes: [],
       nominalWeightG: null,
       remainPercent: null,
       estimatedGrams: null,
@@ -289,6 +299,7 @@ function parseTrayObject(
     subBrands,
     materialCode: trayType ? mapBambuTrayMaterialToCode(trayType, subBrands) : 'PLA_BASIC',
     colourHex,
+    colourHexes,
     nominalWeightG,
     remainPercent,
     estimatedGrams,

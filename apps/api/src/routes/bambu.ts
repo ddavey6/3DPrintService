@@ -310,7 +310,7 @@ async function findOrCreateProductForRfidTray(
 ): Promise<{ id: number; nominalWeightG: number; emptySpoolWeightG: number }> {
   const candidates = await db
     .prepare(
-      `SELECT id, product_name, colour_name, swatch_hex, nominal_weight_g, empty_spool_weight_g
+      `SELECT id, product_name, colour_name, swatch_hex, swatch_hexes_json, nominal_weight_g, empty_spool_weight_g
        FROM filament_products
        WHERE is_active = 1 AND manufacturer = 'Bambu Lab' AND material_code = ?1`,
     )
@@ -320,22 +320,94 @@ async function findOrCreateProductForRfidTray(
       product_name: string;
       colour_name: string;
       swatch_hex: string;
+      swatch_hexes_json: string;
       nominal_weight_g: number;
       empty_spool_weight_g: number;
     }>();
 
   const rows = candidates.results ?? [];
+
+  const parseRowHexes = (r: (typeof rows)[number]): string[] => {
+    const out: string[] = [];
+    if (r.swatch_hex) out.push(r.swatch_hex);
+    if (r.swatch_hexes_json) {
+      try {
+        const arr = JSON.parse(r.swatch_hexes_json) as unknown;
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            if (typeof item === 'string' && item && !out.includes(item)) out.push(item);
+          }
+        }
+      } catch {
+        // ignore malformed json
+      }
+    }
+    return out;
+  };
+
+  // 1. Multi-colour RFID spool (e.g., Silk Midnight Blaze with tray.cols = ["#0047BB", "#7D1B49"])
+  const trayHexes = (tray.colourHexes ?? []).filter(Boolean);
+  if (trayHexes.length >= 2 && rows.length > 0) {
+    const trayRgbs = trayHexes.map((h) => hexToRgb(h)).filter((c): c is [number, number, number] => c !== null);
+    if (trayRgbs.length >= 2) {
+      let bestMulti: (typeof rows)[number] | null = null;
+      let bestMultiScore = Infinity;
+      for (const r of rows) {
+        const rowHexes = parseRowHexes(r);
+        if (rowHexes.length < 2) continue;
+        const rowRgbs = rowHexes.map((h) => hexToRgb(h)).filter((c): c is [number, number, number] => c !== null);
+        if (rowRgbs.length < 2) continue;
+        // Order-independent average nearest-neighbour RGB distance across all tray colours
+        let totalDist = 0;
+        let maxSingleDist = 0;
+        for (const tRgb of trayRgbs) {
+          let minD = Infinity;
+          for (const rRgb of rowRgbs) {
+            const d = rgbDistance(tRgb, rRgb);
+            if (d < minD) minD = d;
+          }
+          totalDist += minD;
+          if (minD > maxSingleDist) maxSingleDist = minD;
+        }
+        if (maxSingleDist > 60) continue;
+        const avgDist = totalDist / trayRgbs.length;
+        const countPenalty = Math.abs(rowRgbs.length - trayRgbs.length) * 20;
+        const brandScore = subBrandMatchScore(tray.subBrands || '', r.product_name || '', r.colour_name || '');
+        const combined = avgDist + countPenalty - brandScore;
+        if (combined < bestMultiScore) {
+          bestMultiScore = combined;
+          bestMulti = r;
+        }
+      }
+      if (bestMulti) {
+        return {
+          id: bestMulti.id,
+          nominalWeightG: Number(bestMulti.nominal_weight_g) || 1000,
+          emptySpoolWeightG: Number(bestMulti.empty_spool_weight_g) || 250,
+        };
+      }
+    }
+  }
+
+  // 2. Single-colour match (also checks swatch_hexes_json with a mild penalty if single-colour fails)
   const trayRgb = tray.colourHex ? hexToRgb(tray.colourHex) : null;
   if (trayRgb && rows.length > 0) {
     let best: (typeof rows)[number] | null = null;
     let bestCombined = Infinity;
     for (const r of rows) {
-      const rgb = hexToRgb(r.swatch_hex || '');
-      if (!rgb) continue;
-      const d = rgbDistance(trayRgb, rgb);
-      if (d > 55) continue;
+      const rowHexes = parseRowHexes(r);
+      if (rowHexes.length === 0) continue;
+      let minD = Infinity;
+      for (const h of rowHexes) {
+        const rgb = hexToRgb(h);
+        if (!rgb) continue;
+        const d = rgbDistance(trayRgb, rgb);
+        if (d < minD) minD = d;
+      }
+      if (minD > 55) continue;
+      const multiPenalty = rowHexes.length > 1 ? 30 : 0;
       const brandScore = subBrandMatchScore(tray.subBrands || '', r.product_name || '', r.colour_name || '');
-      const combined = d - brandScore;
+      const combined = minD + multiPenalty - brandScore;
       if (combined < bestCombined) {
         bestCombined = combined;
         best = r;

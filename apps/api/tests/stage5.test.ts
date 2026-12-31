@@ -1299,4 +1299,59 @@ describe('Stage 5 Bambu Lab read-only sync, bridge tokens, safeguards & print re
       .first<{ status: string; remaining_g: number }>();
     expect(spareAfterFresh).toEqual({ status: 'archived', remaining_g: 0 });
   });
+
+  it('matches dual-colour Bambu RFID spools (tray.cols) to exact multi-colour catalogue rows like Silk Midnight Blaze', async () => {
+    const app = createApp();
+    const env = makeEnv();
+    const cookie = await loginAdmin(app, env);
+    const { plaintextToken } = await createBridgeToken(app, env, cookie);
+
+    const midnightRow = await env.DB.prepare(
+      `SELECT id FROM filament_products WHERE manufacturer = 'Bambu Lab' AND colour_name = 'Silk Midnight Blaze (Blue-Red)' LIMIT 1`,
+    ).first<{ id: number }>();
+    expect(midnightRow?.id).toBeTruthy();
+
+    const pushRes = await app.request(
+      'https://test.cv3dp.local/api/sync/bambu/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plaintextToken}` },
+        body: JSON.stringify({
+          printerCode: 'X2D',
+          reportedAt: new Date(Date.now() + 180_000).toISOString(),
+          rawReport: {
+            print: {
+              gcode_state: 'IDLE',
+              home_flag: 0x80,
+              ams: {
+                ams: [
+                  {
+                    id: '0',
+                    tray: [
+                      {
+                        id: '0',
+                        tray_type: 'PLA',
+                        tray_sub_brands: 'PLA Silk',
+                        tray_color: '0047BBFF',
+                        cols: ['0047BBFF', '7D1B49FF'],
+                        tray_uuid: 'RFID-DUAL-MIDNIGHT-BLAZE',
+                        tray_weight: '1000',
+                        remain: 24,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        }),
+      },
+      env,
+    );
+    expect(pushRes.status).toBe(200);
+    const matched = await env.DB.prepare('SELECT product_id, remaining_g FROM spools WHERE rfid_uid = ?1')
+      .bind('RFID-DUAL-MIDNIGHT-BLAZE')
+      .first<{ product_id: number; remaining_g: number }>();
+    expect(matched).toEqual({ product_id: Number(midnightRow!.id), remaining_g: 240 });
+  });
 });
