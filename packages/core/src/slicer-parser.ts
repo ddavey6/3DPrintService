@@ -91,7 +91,7 @@ export function mapBambuMaterialToCode(typeStr: string, settingsId?: string): st
   if (t.includes('ABS') || s.includes('ABS')) return 'ABS';
   if (t.includes('PETG') || s.includes('PETG')) {
     if (combined.includes('TRANSLUCENT')) return 'PETG_TRANSLUCENT';
-    return 'PETG_BASIC';
+    return 'PETG_BASIC_HF';
   }
   if (t.includes('PLA') || s.includes('PLA')) {
     if (combined.includes('SILK')) return 'PLA_SILK';
@@ -355,7 +355,7 @@ export function parseBambuSliceInfoXml(
 }
 
 export function parseDurationTextToMinutes(text: string): number | null {
-  const clean = text.trim();
+  const clean = text.trim().replace(/(\d[dhm])(?=\d)/gi, '$1 ');
   if (!clean) return null;
 
   let totalMinutes = 0;
@@ -410,14 +410,12 @@ export function parseBambuGcodeText(text: string): SlicerParseResult {
     if (!line.startsWith(';')) continue;
     const content = line.slice(1).trim();
 
-    if (/^(total estimated time|estimated printing time)/i.test(content)) {
-      const value = content.split(/[:=]/).slice(1).join(':').trim();
-      const parsedMin = parseDurationTextToMinutes(value);
-      if (parsedMin && parsedMin > printTimeMinutes) {
-        printTimeMinutes = parsedMin;
-      }
-    } else if (/^total filament weight\s*\[g\]\s*:/i.test(content)) {
-      const val = Number(content.split(':').pop()?.trim());
+    // Bambu puts model time and total time on the same comment line.
+    const duration = /(?:^|;)\s*(?:total estimated time|estimated printing time|total print time|total time)(?:\s*\([^)]*\))?\s*[:=]\s*([^;]+)/i.exec(content);
+    if (duration) {
+      printTimeMinutes = parseDurationTextToMinutes(duration[1]!) ?? printTimeMinutes;
+    } else if (/^total filament weight\s*\[g\]\s*[:=]/i.test(content)) {
+      const val = Number(content.split(/[:=]/).pop()?.trim());
       if (Number.isFinite(val) && val > 0) totalWeightG = Math.round(val * 100) / 100;
     } else if (/^filament used\s*\[g\]\s*=/i.test(content)) {
       const rhs = content.split('=').slice(1).join('=');
@@ -482,6 +480,8 @@ export function parseBambuGcodeText(text: string): SlicerParseResult {
     }
   }
 
+  if (!printTimeMinutes) warnings.push('No total time found. Enter the full print time before pricing.');
+  if (!filaments.length) warnings.push('No filament weight found. Enter grams before pricing.');
   const hasStats = printTimeMinutes > 0 || filaments.length > 0;
   const plates: QuotePlateInput[] = hasStats
     ? [
@@ -529,7 +529,7 @@ export function parseBambuGcodeText(text: string): SlicerParseResult {
     },
     warnings,
     message: hasStats
-      ? `Extracted ${filaments.length} filament line(s) (${sumUsedG.toFixed(1)} g) and ${printTimeMinutes} min from G-code.`
+      ? `One plate only: ${sumUsedG.toFixed(2)} g · ${printTimeMinutes ? printTimeMinutes + ' min' : 'time missing'}. For multiple plates select all G-code files together.`
       : 'No Bambu/Orca slicing statistics comments found in this G-code file.',
   };
 }
@@ -578,12 +578,16 @@ export function parseSlicerFile(filename: string, bytes: Uint8Array): SlicerPars
   }
 
   // Selective decompression: NEVER decompress giant 3D/Objects/*.model XML meshes here.
+  let skippedGcode = false;
   let extracted: Record<string, Uint8Array>;
   try {
     extracted = unzipSync(bytes, {
       filter(file) {
         const name = file.name.toLowerCase();
-        if (file.originalSize > MAX_METADATA_ENTRY_BYTES) return false;
+        if (file.originalSize > MAX_METADATA_ENTRY_BYTES) {
+          if (!zipCheck.hasSliceInfo && name.startsWith('metadata/') && name.endsWith('.gcode')) skippedGcode = true;
+          return false;
+        }
         return (
           name === 'metadata/slice_info.config' ||
           name === 'metadata/project_settings.config' ||
@@ -634,6 +638,7 @@ export function parseSlicerFile(filename: string, bytes: Uint8Array): SlicerPars
     const sliceXml = textDecoder.decode(sliceInfoBytes);
     const parsed = parseBambuSliceInfoXml(sliceXml, projectSettings, modelSettingsXml);
     if (parsed.plateDetails.length > 0 && (parsed.plates.some((p) => p.printTimeMinutes > 0) || parsed.plates.some((p) => p.filaments.some((f) => (f.totalGrams ?? 0) > 0)))) {
+      if (parsed.plates.length !== parsed.plateDetails.length) throw new Error('Some plates lack slicing data. Slice all plates before exporting.');
       return {
         fileFormat: 'bambu_sliced_3mf',
         hasSlicingStats: true,
@@ -671,17 +676,19 @@ export function parseSlicerFile(filename: string, bytes: Uint8Array): SlicerPars
   }
 
   // Fallback: check embedded .gcode if slice_info wasn't present
-  for (const [k, v] of byLower.entries()) {
-    if (k.endsWith('.gcode')) {
-      const g = parseBambuGcodeText(textDecoder.decode(v));
-      if (g.hasSlicingStats) {
-        return {
-          ...g,
-          fileFormat: 'bambu_sliced_3mf',
-          thumbnailBytes,
-        };
-      }
-    }
+  if (skippedGcode) throw new Error('A plate exceeds the archive import limit. Select the individual G-code files together.');
+  const embedded = [...byLower.entries()].filter(([key]) => key.endsWith('.gcode'))
+    .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+  if (embedded.length) {
+    const parts = embedded.map(([, bytes]) => parseBambuGcodeText(textDecoder.decode(bytes)));
+    if (parts.some(part => !part.hasSlicingStats)) throw new Error('Incomplete G-code archive. Export all sliced plates again.');
+    return {
+      ...parts[0]!, fileFormat: 'bambu_sliced_3mf', thumbnailBytes,
+      plates: parts.map((part, i) => ({ ...part.plates[0]!, name: `Plate ${i + 1}` })),
+      plateDetails: parts.map((part, i) => ({ ...part.plateDetails[0]!, index: i + 1, name: `Plate ${i + 1}` })),
+      warnings: parts.flatMap(part => part.warnings),
+      message: `Read ${parts.length} embedded G-code plate(s). Verify the totals against Bambu Studio.`,
+    };
   }
 
   return {

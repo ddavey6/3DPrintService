@@ -61,3 +61,16 @@ describe('ocr-parser', () => {
     expect(res.warnings.some((w) => w.includes('print time'))).toBe(true);
   });
 });
+
+it('keeps three plate rows and avoids counting the project total twice', () => {
+  const result = parseBambuScreenshotOcrText('Plate 1 96.46g 2h49m\nPlate 2 120g 3h30m\nPlate 3 117.70g 3h27m\nTotal 334.16g 9h46m');
+  expect(result.plates.map(p => p.printTimeMinutes)).toEqual([169,210,207]);
+  expect(result.totalGrams).toBe(334.16);
+  expect(result.totalPrintMinutes).toBe(586);
+});
+it('uses combined totals only once when rows are unavailable', () => {
+  const result = parseBambuScreenshotOcrText('3 plates\nTotal 108.2 m / 334.16 g\nTotal time 9h46m');
+  expect(result.plates).toHaveLength(1);
+  expect(result.plates[0]).toMatchObject({name:'3 plates combined',printTimeMinutes:586,filaments:[{totalGrams:334.16}]});
+  expect(parseBambuScreenshotOcrText('3 plates\nPlate 1 96.46 g 2h49m').plates).toEqual([]);
+});

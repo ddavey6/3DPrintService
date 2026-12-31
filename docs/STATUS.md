@@ -70,3 +70,6 @@
 
 - **Real Spool Import / Bambu File Calibration / Turnstile + Brevo/`ntfy` Wiring:** `Gemini Neon` at `Medium` (or `Gemini Helium` at `Medium` on trial plans).
 - **Production Launch Prep & Final QA:** `Gemini Neon` at `High` (or `Gemini Helium` at `High` on trial plans).
+
+### Slicer import corrections
+The quote workbench accepts multiple standalone G-code files in one selection. Check current totals against the all-plates summary before recalculating. Screenshot parsing supports labelled plate rows and combined totals for single-material jobs. Verify actual screenshot recognition and material mapping during owner review.

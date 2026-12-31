@@ -26,7 +26,7 @@ describe('slicer-parser', () => {
     expect(mapBambuMaterialToCode('PLA', 'Bambu PLA Basic @BBL X2D 0.4 nozzle')).toBe('PLA_BASIC');
     expect(mapBambuMaterialToCode('PLA', 'Bambu PLA Matte @BBL A1M')).toBe('PLA_MATTE');
     expect(mapBambuMaterialToCode('PLA', 'Bambu PLA Silk+')).toBe('PLA_SILK');
-    expect(mapBambuMaterialToCode('PETG', 'Bambu PETG HF')).toBe('PETG_BASIC');
+    expect(mapBambuMaterialToCode('PETG', 'Bambu PETG HF')).toBe('PETG_BASIC_HF');
     expect(mapBambuMaterialToCode('PETG', 'Bambu PETG Translucent')).toBe('PETG_TRANSLUCENT');
     expect(mapBambuMaterialToCode('PLA-CF', 'Bambu PLA-CF')).toBe('PLA_CF');
     expect(mapBambuMaterialToCode('PETG-CF')).toBe('PETG_CF');
@@ -84,7 +84,7 @@ describe('slicer-parser', () => {
     expect(result.plates[0]!.filaments[1]!.materialCode).toBe('PLA_MATTE');
     expect(result.plates[0]!.filaments[1]!.totalGrams).toBe(20);
     expect(result.plates[1]!.printTimeMinutes).toBe(60);
-    expect(result.plates[1]!.filaments[0]!.materialCode).toBe('PETG_BASIC');
+    expect(result.plates[1]!.filaments[0]!.materialCode).toBe('PETG_BASIC_HF');
     expect(result.metadata.supportEnabled).toBe(true);
   });
 
@@ -135,7 +135,7 @@ G28
     expect(res.plates[0]!.printTimeMinutes).toBe(155);
     expect(res.plates[0]!.filaments).toHaveLength(2);
     expect(res.plates[0]!.filaments[0]!.totalGrams).toBe(44.5);
-    expect(res.plates[0]!.filaments[1]!.materialCode).toBe('PETG_BASIC');
+    expect(res.plates[0]!.filaments[1]!.materialCode).toBe('PETG_BASIC_HF');
   });
 
   const realBaublePath = '/home/antigravity/upload/499edc12-8c10-4d0e-beb0-20f6b10e4206/Knitted_Bauble_Daniel.3mf';
@@ -211,4 +211,21 @@ G28
     expect(mapped[0]).toMatchObject({ customerIndex: 0, materialCode: 'PETG_BASIC', productId: 33, colourName: 'Bambu Lab Translucent Blue', matchReason: 'fallback_position' });
     expect(mapped[1]).toMatchObject({ customerIndex: null, materialCode: 'PLA_BASIC', productId: null, matchReason: 'unmatched' });
   });
+});
+
+it('reads Bambu combined time comments and maps PETG to the catalogue', () => {
+  const result = parseBambuGcodeText('; model printing time: 2h 40m; total estimated time: 2h49m\n; total filament weight [g] : 96.46\n; filament_type = PETG');
+  expect(result.plates[0]).toMatchObject({printTimeMinutes:169,filaments:[{totalGrams:96.46,materialCode:'PETG_BASIC_HF'}]});
+  expect(parseBambuGcodeText('; total filament weight [g] : 96.46').warnings.join()).toContain('No total time');
+});
+
+it('uses all embedded G-code files when slicing XML is absent', () => {
+  const bytes = zipSync({
+    '[Content_Types].xml': strToU8('<Types/>'),
+    '3D/3dmodel.model': strToU8('<model/>'),
+    ...Object.fromEntries([1,2,3].map(n => [`Metadata/plate_${n}.gcode`,
+      strToU8(`; total estimated time: 1h\n; total filament weight [g] : ${n * 10}`)])),
+  });
+  const result = parseSlicerFile('multi.gcode.3mf', bytes);
+  expect(result.plates.map(p => p.filaments[0]?.totalGrams)).toEqual([10,20,30]);
 });

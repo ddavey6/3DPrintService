@@ -48,12 +48,30 @@ export function parseBambuScreenshotOcrText(
     );
   }
 
+  // Retain line boundaries. A length in metres is not a time in minutes.
+  const rows = normalized.split('\n').map(line => line.trim()).filter(Boolean);
+  const plateRows: string[] = [];
+  for (const line of rows) {
+    if (/^plate\s*#?\s*\d+\b/i.test(line)) plateRows.push(line);
+    else if (plateRows.length && /^(?:print(?:ing)? time|weight|filament|\d+\s*h)/i.test(line))
+      plateRows[plateRows.length - 1] += ' ' + line;
+  }
+  const count = Number(/\b(\d+)\s*plates\b|\bplates\s*[:=]\s*(\d+)/i.exec(normalized)?.slice(1).find(Boolean) ?? 0);
+  const totalRow = rows.find(line => /^(?:grand\s+total|total|all plates)\b/i.test(line) && /\d\s*(?:kg|g)\b/i.test(line));
+  const lastWeight = (line: string) => {
+    const weight = [...line.matchAll(/(\d+(?:\.\d+)?)\s*(kg|g)\b/gi)].at(-1);
+    return weight ? parseWeightToGrams(weight[1]!, weight[2]!) : null;
+  };
+  const rowTime = (line: string) => parseDurationTextToMinutes(
+    line.replace(/\d+(?:\.\d+)?\s*m\s*(?=\/|\()/gi, '')
+      .replace(/\d+\.\d+\s*m\b/gi, '')
+  );
   // 1. Duration extraction (prefer labeled Total / Print / Estimated time lines)
   let totalPrintMinutes: number | null = null;
   const lines = normalized.split('\n').map((l) => l.trim()).filter(Boolean);
   for (const line of lines) {
     if (/(total\s*time|print(?:ing)?\s*time|estimated\s*time|model\s*printing\s*time|time\b)/i.test(line)) {
-      const m = parseDurationTextToMinutes(line);
+      const m = rowTime(line);
       if (m !== null && (totalPrintMinutes === null || m > totalPrintMinutes)) {
         totalPrintMinutes = m;
       }
@@ -62,7 +80,7 @@ export function parseBambuScreenshotOcrText(
   if (totalPrintMinutes === null) {
     for (const line of lines) {
       if (/\b\d+\s*[dhm]\b/i.test(line) && !/\bmm\b/i.test(line)) {
-        const m = parseDurationTextToMinutes(line);
+        const m = rowTime(line);
         if (m !== null) {
           totalPrintMinutes = m;
           break;
@@ -118,6 +136,13 @@ export function parseBambuScreenshotOcrText(
       /\bfilament\s*[:\-]?\s*(\d+(?:\.\d+)?)\s*(kg|g)\b/i,
     );
 
+  if (totalRow) {
+    totalGrams = lastWeight(totalRow) ?? totalGrams;
+    const time = rowTime(totalRow);
+    if (time) totalPrintMinutes = time;
+  }
+  const explicitTime = rows.find(line => /^(?:total(?: estimated)? time|total printing time)\b/i.test(line));
+  if (explicitTime) totalPrintMinutes = rowTime(explicitTime) ?? totalPrintMinutes;
   // 4. Per-filament rows (e.g. "1 PLA Basic 82.4g" or "2 PETG-CF 19.6 g")
   const detectedMaterials: ParsedScreenshotOcrResult['detectedMaterials'] = [];
   const matRowRe =
@@ -177,7 +202,7 @@ export function parseBambuScreenshotOcrText(
           ]
         : [];
 
-  const plates: QuotePlateInput[] =
+  let plates: QuotePlateInput[] =
     filaments.length > 0 || totalPrintMinutes !== null
       ? [
           {
@@ -189,6 +214,40 @@ export function parseBambuScreenshotOcrText(
           },
         ]
       : [];
+
+  const expected = Math.max(count, plateRows.length);
+  if (expected > 1) {
+    const individual = plateRows.map(line => ({
+      name: 'Plate ' + Number(/^plate\s*#?\s*(\d+)/i.exec(line)?.[1]),
+      grams: lastWeight(line), minutes: rowTime(line),
+    }));
+    const grams = Math.round(individual.reduce((n, p) => n + (p.grams ?? 0), 0) * 100) / 100;
+    const mins = individual.reduce((n, p) => n + (p.minutes ?? 0), 0);
+    const complete = individual.length === expected && new Set(individual.map(p => p.name)).size === expected
+      && individual.every(p => p.grams && p.minutes)
+      && (!totalRow || Math.abs(grams - (totalGrams ?? 0)) < 0.011)
+      && (!(explicitTime || (totalRow && rowTime(totalRow))) || mins === totalPrintMinutes);
+    if (complete) {
+      for (let i = warnings.length - 1; i >= 0; i--) {
+        if (warnings[i]!.startsWith('Could not reliably extract')) warnings.splice(i, 1);
+      }
+      totalGrams = grams;
+      totalPrintMinutes = mins;
+      plates = individual.map(p => ({ name: p.name, copies: 1, quantitiesAlreadyMultiplied: true,
+        printTimeMinutes: p.minutes!, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: p.grams! }] }));
+      warnings.push('Check the material for each plate. The screenshot supplies plate totals only.');
+    } else if (totalRow && (explicitTime || rowTime(totalRow)) && totalGrams && totalPrintMinutes) {
+      plates = [{ name: `${expected} plates combined`, copies: 1, quantitiesAlreadyMultiplied: true,
+        printTimeMinutes: totalPrintMinutes, filaments: [{ materialCode: 'PLA_BASIC', totalGrams }] }];
+      warnings.push('Plate rows are incomplete or disagree. Using the overall totals once. Verify the material and totals.');
+    } else {
+      plates = [];
+      warnings.push('Incomplete multi-plate summary. Enter the overall grams and time or select all sliced files together.');
+    }
+  } else if (totalGrams && detectedMaterials.length && Math.abs(detectedMaterials.reduce((n,m) => n + m.grams, 0) - totalGrams) > 0.1) {
+    plates = [];
+    warnings.push('Material weights disagree with the total. Check the breakdown before importing.');
+  }
 
   return {
     plates,

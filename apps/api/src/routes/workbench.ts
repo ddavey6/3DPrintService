@@ -268,6 +268,10 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
     classification: 'reviewed_quote',
   };
 
+  if (calculationInput.plates.some(p => p.printTimeMinutes <= 0 ||
+      !p.filaments.some(f => (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((n, g) => n + (g ?? 0), 0)) > 0))) {
+    return c.json({ error: 'Every plate needs a print time and filament weight. Check all sliced plates.' }, 400);
+  }
   const calculated = calculateQuote(calculationInput, lockedRules);
   const now = new Date().toISOString();
   const user = c.get('adminUser')!;
@@ -496,6 +500,10 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     stockStatus: effectiveStockStatus,
     classification: 'reviewed_quote',
   };
+  if (effectiveInput.plates.some(p => p.printTimeMinutes <= 0 ||
+      !p.filaments.some(f => (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((n, g) => n + (g ?? 0), 0)) > 0))) {
+    return c.json({ error: 'Every plate needs a print time and filament weight. Check all sliced plates.' }, 400);
+  }
   const result: QuoteCalculationResult = calculateQuote(effectiveInput, lockedRules);
 
   if (result.warnings.some((w) => w.code === 'NO_SLICER_DATA') || result.grandTotalCents <= 0) {
