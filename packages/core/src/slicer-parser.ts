@@ -842,7 +842,8 @@ export function mapParsedFilamentsToCustomerRequest(
         return sw.manufacturer ? `${sw.manufacturer} ${sw.colourName}` : sw.colourName;
       }
     }
-    return trimmed;
+    // A material-only slicer label must not trigger a colour-specific stock check.
+    return isGenericMaterialLabel(trimmed, matCode) ? '' : trimmed;
   };
 
   const isGenericFallback = Boolean(options?.isGenericFallback);
@@ -920,7 +921,7 @@ export function mapParsedFilamentsToCustomerRequest(
     return {
       customerIndex: null,
       materialCode: f.materialCode,
-      colourName: rawColour,
+      colourName: isGenericMaterialLabel(rawColour, f.materialCode) ? '' : rawColour,
       productId: null,
       matchReason: 'unmatched',
     };

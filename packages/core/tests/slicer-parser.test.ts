@@ -155,6 +155,12 @@ G28
     expect(elapsedMs).toBeLessThan(1500);
   });
 
+  it('does not turn a generic PETG label into a requested colour', () => {
+    const parsed = [{ materialCode: 'PETG_BASIC_HF', colourName: 'PETG' }];
+    expect(mapParsedFilamentsToCustomerRequest(parsed, [], [])[0]?.colourName).toBe('');
+    expect(mapParsedFilamentsToCustomerRequest(parsed, [{ materialCode: 'PETG_BASIC_HF' }], [])[0]?.colourName).toBe('');
+  });
+
   it('P1-4: maps two PLA colours 1-to-1 by hex without reusing a customer index', () => {
     const customer = [
       { materialCode: 'PLA_BASIC', colourName: 'Bambu Lab Black', productId: 10 },
