@@ -144,13 +144,14 @@ async function run() {
       200,
     );
 
+    const testColour = `Comox Ocean Teal ${Date.now()}`;
     const catRes = await context.request.post(`${BASE_URL}/api/admin/catalogue`, {
       data: {
         manufacturer: 'Bambu Lab',
         materialCode: 'PLA_BASIC',
         materialType: 'PLA',
         productName: 'PLA Basic',
-        colourName: 'Comox Ocean Teal',
+        colourName: testColour,
         colourCode: '10699',
         swatchHex: '#0d8a82',
         nominalWeightG: 1000,
@@ -192,8 +193,8 @@ async function run() {
     // ---------- 2. Full 24-Step Acceptance Workflow ----------
     // Customer browses live availability on /materials and clicks Quote This Colour
     await page.goto(`${BASE_URL}/materials`, { waitUntil: 'networkidle' });
-    await page.getByText('Comox Ocean Teal').waitFor({ timeout: 10000 });
-    await page.locator('article', { hasText: 'Comox Ocean Teal' }).getByRole('link', { name: 'Quote This Colour' }).click();
+    await page.getByText(testColour).waitFor({ timeout: 10000 });
+    await page.locator('article', { hasText: testColour }).getByRole('link', { name: 'Quote This Colour' }).click();
     await page.waitForURL('**/quote*');
 
     // Customer uploads STL (verifying 3D preview) and submits free quote request
@@ -211,6 +212,12 @@ async function run() {
 
     // Owner opens /admin/quotes, imports sliced .gcode.3mf, checks live stock, approves quote
     await page.goto(`${BASE_URL}/admin/quotes`, { waitUntil: 'networkidle' });
+    await page.locator('.quote-card').filter({ hasText: quoteNumber }).click();
+    await page.waitForFunction(
+      (qn) => document.querySelector('h2.mono')?.textContent?.trim() === qn,
+      quoteNumber,
+      { timeout: 10000 },
+    );
     await page.waitForSelector('#wb-slicer-file', { timeout: 10000 });
     await page.setInputFiles('#wb-slicer-file', slicedPath);
     await page.waitForSelector('#wb-slicer-notice.callout-ok', { timeout: 10000 });

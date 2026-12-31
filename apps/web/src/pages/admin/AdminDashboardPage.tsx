@@ -32,26 +32,20 @@ export function AdminDashboardPage() {
           <p className="small muted">Quick studio status across quotes, filament stock, and reservations.</p>
         </div>
         <div className="row" style={{ gap: '8px', flexWrap: 'wrap' }}>
-          <Link to="/admin/orders" className="btn btn-secondary btn-sm">
-            Orders
-          </Link>
-          <Link to="/admin/inventory" className="btn btn-secondary btn-sm">
-            Inventory
-          </Link>
-          <Link to="/admin/expenses" className="btn btn-secondary btn-sm">
-            Expenses
-          </Link>
-          <Link to="/admin/reports" className="btn btn-secondary btn-sm">
-            Reports
-          </Link>
           <Link to="/admin/quotes" className="btn btn-primary btn-sm">
             Open Quotes
           </Link>
         </div>
       </div>
 
+      <nav className="section-jump-pills" aria-label="Order queues">
+        <Link className="chip" to="/admin/orders?view=awaiting_deposit">Deposits · {data.counts.awaitingDeposit}</Link>
+        <Link className="chip" to="/admin/orders?view=production">Printing · {data.counts.inProduction}</Link>
+        <Link className="chip" to="/admin/orders?view=pickup">Pickup · {data.counts.readyForPickup}</Link>
+        <Link className="chip" to="/admin/orders?view=overdue">Overdue · {data.counts.overduePickup}</Link>
+      </nav>
       <div className="grid-4">
-        <Link to="/admin/quotes" className="panel kpi-card card-hover" style={{ textDecoration: 'none', color: 'inherit' }}>
+        <Link to="/admin/quotes?status=quote_requested" className="panel kpi-card card-hover" style={{ textDecoration: 'none', color: 'inherit' }}>
           <div className="kpi-head">
             <span className="xsmall muted" style={{ fontWeight: 600 }}>New Requests</span>
             <span className="kpi-icon kpi-icon-teal"><IconQuotes size={17} /></span>

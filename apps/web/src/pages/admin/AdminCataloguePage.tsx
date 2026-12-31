@@ -299,7 +299,7 @@ export function AdminCataloguePage() {
       ) : (
         <>
           <div className="table-wrap">
-            <table className="data-table small">
+            <table className="data-table small catalogue-table">
               <thead>
                 <tr>
                   <th>Filament</th>
@@ -338,7 +338,7 @@ export function AdminCataloguePage() {
                         </div>
                       )}
                     </td>
-                    <td className="mono">
+                    <td className="mono"><span className="catalogue-price-label">Retail </span>
                       {p.retailPriceCadCents !== null ? formatCad(p.retailPriceCadCents) : <span className="soft">Not set</span>}
                     </td>
                     <td className="align-right">

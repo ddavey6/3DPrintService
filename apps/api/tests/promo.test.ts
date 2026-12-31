@@ -34,6 +34,43 @@ async function loginAdmin(app: ReturnType<typeof createApp>, env: Env): Promise<
 }
 
 describe('Promo codes & custom quote discounts API', () => {
+  it('reserves a final use once and refuses stale or ambiguous pricing', async () => {
+    const app = createApp();
+    const env = createTestEnv();
+    const cookie = await loginAdmin(app, env);
+    const post = (path: string, data: unknown) => app.request('http://localhost/api/' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(data),
+    }, env);
+    const quote = {
+      customerName: 'Test Job', customerEmail: 'sample@example.invalid',
+      modelDescription: 'Small bracket', materials: [{ materialCode: 'PLA_BASIC' }],
+      knownGrams: 100, knownPrintMinutes: 240, quantity: 1,
+      ipRightsConfirmed: true, policyAccepted: true,
+    };
+    const promo = { code: 'LIMIT20', discountType: 'percent', discountPercent: 20, maxUses: 1 };
+    expect((await post('admin/promo-codes', promo)).status).toBe(201);
+    const replies = await Promise.all([1, 2].map(n => post('public/quotes', {
+      ...quote, customerEmail: 'job' + n + '@example.invalid', promoCode: promo.code,
+    })));
+    expect(replies.map(r => r.status).sort()).toEqual([201, 409]);
+    expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM quotes').first()).toEqual({ n: 1 });
+    expect(await env.DB.prepare('SELECT times_used FROM promo_codes').first()).toEqual({ times_used: 1 });
+    const materials = [...quote.materials, { materialCode: 'TPU' }];
+    for (const rows of [materials, [...materials].reverse()]) {
+      const result = await post('public/quotes', { ...quote, materials: rows });
+      expect(result.status).toBe(201);
+      expect(await result.json()).toMatchObject({ estimate: null });
+    }
+    const plate = { printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] };
+    const stale = await post('public/quotes', { ...quote, quantity: 3, estimateInput: { plates: [plate] } });
+    expect(stale.status).toBe(409);
+    const correct = await post('public/quotes', { ...quote, quantity: 3, estimateInput: {
+      plates: [{ ...plate, copies: 3, quantitiesAlreadyMultiplied: true }],
+    } });
+    expect(await correct.json()).toMatchObject({ estimate: { totalFilamentGrams: 100, grandTotalCents: 2000 } });
+  });
+
   it('supports admin promo CRUD, public validation, server-side estimate/quote pricing, usage limits, and workbench overrides', async () => {
     const app = createApp();
     const env = createTestEnv();

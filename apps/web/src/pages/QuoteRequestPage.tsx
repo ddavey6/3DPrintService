@@ -180,7 +180,7 @@ export function QuoteRequestPage() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [externalModelUrl, setExternalModelUrl] = useState('');
   const [modelDescription, setModelDescription] = useState('');
-  const [quantity, setQuantity] = useState('1');
+  const [quantity, setQuantity] = useState(String(initialTransfer?.calcInput.plates[0]?.copies ?? 1));
   const [dimensionsScale, setDimensionsScale] = useState('');
   const [intendedUse, setIntendedUse] = useState('');
   const [qualityRequirement, setQualityRequirement] = useState<'standard' | 'strength' | 'detail' | 'unsure'>('standard');
@@ -444,12 +444,13 @@ export function QuoteRequestPage() {
           notes,
           isRush,
           ...(appliedPromo ? { promoCode: appliedPromo.code } : {}),
-          knownGrams: gramsVal && gramsVal > 0 ? gramsVal : undefined,
-          knownPrintMinutes: totalMins && totalMins > 0 ? totalMins : undefined,
+          knownGrams: matRows.length === 1 && gramsVal && gramsVal > 0 ? gramsVal : undefined,
+          knownPrintMinutes: matRows.length === 1 && totalMins && totalMins > 0 ? totalMins : undefined,
           ...(transferredEstimate
             ? {
                 estimateInput: {
                   ...transferredEstimate.calcInput,
+                  promoCode: appliedPromo?.code ?? "",
                   isRush,
                 },
               }
@@ -570,6 +571,7 @@ export function QuoteRequestPage() {
               {submitted.quoteNumber}
             </span>
           </div>
+          {!submitted.estimate && <p className="small">Price pending review. We’ll check the model and material quantities before sending a quote.</p>}
           {submitted.estimate && (
             <div className="row-between">
               <span className="small muted">Preliminary Non-Binding Estimate</span>
@@ -653,7 +655,7 @@ export function QuoteRequestPage() {
       <div className="section-header" style={{ marginBottom: 0 }}>
         <h1>Request a Free Quote</h1>
         <p className="muted">
-          Upload your ready-to-print 3D model file or paste a link from MakerWorld, Printables, or Thingiverse. We will slice it in Bambu Studio and confirm the final CAD price.
+          Upload your ready-to-print 3D model file or paste a link from MakerWorld, Printables, or Thingiverse. We will slice it in Bambu Studio and confirm your price in Canadian dollars.
         </p>
       </div>
 
@@ -687,7 +689,7 @@ export function QuoteRequestPage() {
         <div id="imported-estimate-card" className="panel-subtle stack-sm">
           <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
             <div>
-              <strong className="small">Imported Estimate Breakdown (Non-Binding)</strong>
+              <strong className="small">Original estimate (before any changes to rush or discounts)</strong>
               <div className="xsmall muted">
                 {transferredEstimate.calcInput.plates.length} plate(s) ·{' '}
                 {transferredEstimate.summary.totalFilamentGrams} g ·{' '}
@@ -699,9 +701,15 @@ export function QuoteRequestPage() {
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              onClick={clearImportedEstimate}
+              onClick={() => {
+                clearImportedEstimate();
+                setKnownGrams('');
+                setKnownHours('');
+                setKnownMinutes('');
+                setQuantity('1');
+              }}
             >
-              Clear
+              Clear estimate &amp; edit manually
             </button>
           </div>
           <div className="xsmall muted">
@@ -717,23 +725,7 @@ export function QuoteRequestPage() {
         </div>
       )}
 
-      <div className="callout callout-info">
-        <strong>Need a 3D file?</strong> We print from existing 3D files and don't offer custom 3D modelling or CAD design — but there are thousands of free ready-to-print models on the libraries below. Download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here, or simply paste the model link.
-        <div className="repo-links">
-          <a href="https://makerworld.com" target="_blank" rel="noopener noreferrer" className="repo-link">
-            MakerWorld
-            <IconExternal size={12} />
-          </a>
-          <a href="https://www.printables.com" target="_blank" rel="noopener noreferrer" className="repo-link">
-            Printables
-            <IconExternal size={12} />
-          </a>
-          <a href="https://www.thingiverse.com" target="_blank" rel="noopener noreferrer" className="repo-link">
-            Thingiverse
-            <IconExternal size={12} />
-          </a>
-        </div>
-      </div>
+
 
       <form className="stack-lg" onSubmit={handleSubmit}>
         <div className="panel panel-lg stack">
@@ -859,12 +851,29 @@ export function QuoteRequestPage() {
               onChange={(e) => setExternalModelUrl(e.target.value)}
             />
             <span className="field-hint">
-              For security, we never automatically download or execute files from pasted links.
+              No file or link yet? Leave model notes below. We’ll need the model before confirming your price.
             </span>
           </div>
 
+      <details className="panel-subtle">
+        <summary>Need a 3D file? Browse model libraries</summary> We print from existing 3D files and don't offer custom 3D modelling or CAD design — but there are thousands of free ready-to-print models on the libraries below. Download an <code>.stl</code>, <code>.3mf</code>, <code>.obj</code>, or <code>.step</code> file to preview and upload here, or simply paste the model link.
+        <div className="repo-links">
+          <a href="https://makerworld.com" target="_blank" rel="noopener noreferrer" className="repo-link">
+            MakerWorld
+            <IconExternal size={12} />
+          </a>
+          <a href="https://www.printables.com" target="_blank" rel="noopener noreferrer" className="repo-link">
+            Printables
+            <IconExternal size={12} />
+          </a>
+          <a href="https://www.thingiverse.com" target="_blank" rel="noopener noreferrer" className="repo-link">
+            Thingiverse
+            <IconExternal size={12} />
+          </a>
+        </div>
+      </details>
           <div className="field">
-            <label htmlFor="quote-desc">Model Notes / Plate or Print Profile (optional)</label>
+            <label htmlFor="quote-desc">Model notes (optional)</label>
             <textarea
               id="quote-desc"
               className="textarea"
@@ -880,6 +889,12 @@ export function QuoteRequestPage() {
             <span className="step-badge step-badge-2">2</span>
             <h3>Material, Colour &amp; Print Options</h3>
           </div>
+          {transferredEstimate ? (
+            <p className="small">Copies, materials and weights are set by the imported plates above.
+              To change them, <Link to="/estimate">recalculate</Link> or clear the estimate.
+            </p>
+          ) : (
+          <div className="stack">
           {matRows.map((row) => {
             const matchingColours = catalogue.filter((c) => c.materialCode === row.materialCode);
             const selectedProduct = row.productId
@@ -887,7 +902,7 @@ export function QuoteRequestPage() {
               : undefined;
             return (
               <div key={row.id} className="stack-sm" style={{ paddingBottom: '12px', borderBottom: '1px solid var(--color-border)' }}>
-                <div className="filament-row" style={{ borderTop: 'none', paddingTop: 0 }}>
+                <div className="filament-row quote-material" style={{ borderTop: 'none', paddingTop: 0 }}>
                   <div className="field">
                     <label htmlFor={`q-mat-${row.id}`}>Material</label>
                     <select
@@ -895,7 +910,7 @@ export function QuoteRequestPage() {
                       className="select"
                       value={row.materialCode}
                       onChange={(e) =>
-                        updateRow(row.id, { materialCode: e.target.value, productId: undefined })
+                        updateRow(row.id, { materialCode: e.target.value, colourName: '', productId: undefined })
                       }
                     >
                       {materials.map((m) => (
@@ -907,49 +922,19 @@ export function QuoteRequestPage() {
                   </div>
 
                   <div className="field">
-                    <label htmlFor={`q-cat-${row.id}`}>Catalogue Colour (live stock)</label>
-                    <select
-                      id={`q-cat-${row.id}`}
-                      className="select"
-                      value={row.productId ? String(row.productId) : ''}
-                      onChange={(e) => {
-                        const pid = Number(e.target.value);
-                        if (!pid) {
-                          updateRow(row.id, { productId: undefined });
-                          return;
-                        }
-                        const found = matchingColours.find((c) => c.id === pid);
-                        if (found) {
-                          updateRow(row.id, {
-                            productId: found.id,
-                            colourName: `${found.manufacturer} ${found.colourName}`,
-                          });
-                        }
-                      }}
-                    >
-                      <option value="">Other / custom colour</option>
-                      {matchingColours.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.colourName} — {AVAILABILITY_LABELS[c.availabilityStatus]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor={`q-col-${row.id}`}>Preferred Colour</label>
+                    <label htmlFor={`q-col-${row.id}`}>Find a colour or enter a preference</label>
                     <input
                       id={`q-col-${row.id}`}
                       className="input"
                       type="text"
-                      placeholder="e.g. Matte Black"
+                      placeholder="Name, colour code or custom request"
                       value={row.colourName}
                       onChange={(e) => updateRow(row.id, { colourName: e.target.value, productId: undefined })}
                     />
                   </div>
 
                   <div className="field">
-                    <span className="field-label muted">&nbsp;</span>
+
                     {matRows.length > 1 ? (
                       <button
                         type="button"
@@ -959,7 +944,7 @@ export function QuoteRequestPage() {
                         Remove
                       </button>
                     ) : (
-                      <span className="xsmall soft">&nbsp;</span>
+                      null
                     )}
                   </div>
                 </div>
@@ -991,17 +976,21 @@ export function QuoteRequestPage() {
                 )}
 
                 {(() => {
-                  const inStockSwatches = matchingColours
-                    .filter((c) => c.availabilityStatus === 'in_stock' || c.availabilityStatus === 'limited_stock')
-                    .slice(0, 12);
-                  if (inStockSwatches.length === 0) return null;
+                  const query = row.productId || row.colourName === 'Not sure — please recommend'
+                    ? '' : row.colourName.trim().toLowerCase();
+                  const matches = matchingColours.filter(c => query
+                    ? [c.manufacturer, c.productName, c.colourName, c.colourCode].join(' ').toLowerCase().includes(query)
+                    : c.availabilityStatus !== 'special_order');
+                  const swatches = matches.slice(0, 12);
                   return (
                     <div className="stack-sm" style={{ gap: '6px' }}>
                       <span className="xsmall muted" style={{ fontWeight: 600 }}>
-                        Quick pick stocked colours:
+                         {query
+                          ? matches.length > 0 ? `Choose a match (${swatches.length} of ${matches.length}) or keep your entry` : 'Custom colour · availability confirmed during review'
+                          : 'Available colours · search to include special orders'}
                       </span>
                       <div className="row" style={{ gap: '6px', flexWrap: 'wrap' }}>
-                        {inStockSwatches.map((sw) => {
+                        {swatches.map((sw) => {
                           const isSelected = row.productId === sw.id;
                           return (
                             <button
@@ -1017,7 +1006,7 @@ export function QuoteRequestPage() {
                               }
                             >
                               <ColourSwatch hex={sw.swatchHex} hexes={sw.swatchHexes} size={14} />
-                              <span>{sw.colourName}</span>
+                              <span>{sw.colourName}{sw.colourCode ? ' · ' + sw.colourCode : ''} · {AVAILABILITY_LABELS[sw.availabilityStatus]}</span>
                             </button>
                           );
                         })}
@@ -1046,8 +1035,10 @@ export function QuoteRequestPage() {
             </button>
           </div>
 
+          </div>
+          )}
           <div className="grid-2">
-            <div className="field">
+            {!transferredEstimate && <div className="field">
               <label htmlFor="quote-qty">Quantity</label>
               <input
                 id="quote-qty"
@@ -1058,7 +1049,7 @@ export function QuoteRequestPage() {
                 value={quantity}
                 onChange={(e) => setQuantity(e.target.value)}
               />
-            </div>
+            </div>}
             <div className="field">
               <label htmlFor="quote-quality">Strength / Quality</label>
               <select
@@ -1079,6 +1070,9 @@ export function QuoteRequestPage() {
             </div>
           </div>
 
+          {!transferredEstimate && matRows.length > 1 && (
+            <p className="callout callout-info">Price pending review. For an instant estimate, enter the grams for each colour in the <Link to="/estimate">calculator</Link>.</p>
+          )}
           <label className="checkbox-row">
             <input
               id="quote-rush"
@@ -1126,9 +1120,9 @@ export function QuoteRequestPage() {
                 </div>
               </div>
 
-              <div className="stack-sm">
+              {!transferredEstimate && matRows.length === 1 && <div className="stack-sm">
                 <div className="xsmall muted" style={{ fontWeight: 600 }}>
-                  Known Slicer Values (for a preliminary estimate)
+                  Slicer values per copy, including supports and waste
                 </div>
                 <div className="grid-3">
                   <div className="field">
@@ -1172,7 +1166,7 @@ export function QuoteRequestPage() {
                     />
                   </div>
                 </div>
-              </div>
+              </div>}
 
               <div className="field">
                 <label htmlFor="quote-notes">Additional Notes (optional)</label>

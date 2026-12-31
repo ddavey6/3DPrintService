@@ -39,7 +39,7 @@ import {
   sha256HexBytes,
 } from '../lib/crypto.ts';
 import { notifyAdminEvent, notifyCustomerOrderEvent } from '../lib/notifications.ts';
-import { incrementPromoUsage, resolvePromoCodeForPublic } from '../lib/promo.ts';
+import { resolvePromoCodeForPublic } from '../lib/promo.ts';
 import { checkRateLimit } from '../lib/rate-limit.ts';
 import { ensureSeeded, getActivePricingVersion, getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import { computeInventoryAndPrinterChecks, resolveEffectiveStockStatus } from '../lib/stock-matching.ts';
@@ -465,6 +465,11 @@ publicRoutes.post('/quotes', async (c) => {
     data.knownPrintMinutes !== undefined ? Math.round(data.knownPrintMinutes) : null;
 
   if (data.estimateInput) {
+    // The imported plates already contain copy counts. Never multiply sliced totals again.
+    const plates = data.estimateInput.plates;
+    if (data.quantity !== (plates[0]!.copies ?? 1)) {
+      return c.json({ error: 'Quantity changed. Update copies in the calculator or clear the imported estimate.' }, 409);
+    }
     const filamentProductIds = data.estimateInput.plates.flatMap((p) =>
       p.filaments.map((f) => (typeof f.productId === 'number' && f.productId > 0 ? f.productId : null)),
     );
@@ -497,6 +502,9 @@ publicRoutes.post('/quotes', async (c) => {
       input: serverInput,
       filamentProductIds,
     });
+  } else if (data.materials.length > 1) {
+    // Do not prefill the first filament in the workbench with a combined weight.
+    storedKnownGrams = null;
   } else if (
     typeof data.knownGrams === 'number' &&
     data.knownGrams > 0 &&
@@ -563,8 +571,9 @@ publicRoutes.post('/quotes', async (c) => {
   const seq = String((countRow?.cnt ?? 0) + 1).padStart(4, '0');
   let quoteNumber = `CV-${year}-${seq}`;
 
-  const insertQuote = async (numberToUse: string) =>
-    c.env.DB.prepare(
+  // D1 batches are transactional. Only consume a use for the row inserted by this request.
+  const insertQuote = async (numberToUse: string) => {
+    const insert = c.env.DB.prepare(
       `INSERT INTO quotes (
         quote_number, public_token_hash, public_token_enc, status,
         customer_name, customer_email, customer_phone,
@@ -578,7 +587,7 @@ publicRoutes.post('/quotes', async (c) => {
         estimate_json, estimated_total_cents, estimated_deposit_cents,
         ip_rights_confirmed, policy_accepted, consent_recorded_at,
         ip_hash, admin_notes, created_at, updated_at
-      ) VALUES (
+      ) SELECT
         ?1, ?2, ?25, 'quote_requested',
         ?3, ?4, ?5,
         ?6, ?7, ?8,
@@ -591,6 +600,10 @@ publicRoutes.post('/quotes', async (c) => {
         ?20, ?21, ?22,
         1, 1, ?23,
         ?24, '', ?23, ?23
+      WHERE ?29 IS NULL OR EXISTS (
+        SELECT 1 FROM promo_codes WHERE id = ?29 AND code = ?27 AND is_active = 1
+        AND (max_uses IS NULL OR times_used < max_uses)
+        AND (expires_at IS NULL OR expires_at > ?23)
       )`,
     )
       .bind(
@@ -622,8 +635,16 @@ publicRoutes.post('/quotes', async (c) => {
         reviewedInputJson,
         resolvedPromoSnapshot?.code ?? '',
         resolvedPromoSnapshot ? JSON.stringify(resolvedPromoSnapshot) : null,
-      )
-      .run();
+        resolvedPromoRowId,
+      );
+    if (resolvedPromoRowId === null) return insert.run();
+    const consume = c.env.DB.prepare(
+      `UPDATE promo_codes SET times_used = times_used + 1, updated_at = ?1
+       WHERE id = ?2 AND EXISTS (SELECT 1 FROM quotes WHERE public_token_hash = ?3)`,
+    ).bind(now, resolvedPromoRowId, trackingTokenHash);
+    const [inserted] = await c.env.DB.batch([insert, consume]);
+    return inserted!;
+  };
 
   let result;
   try {
@@ -638,8 +659,8 @@ publicRoutes.post('/quotes', async (c) => {
     }
   }
 
-  if (resolvedPromoRowId !== null) {
-    await incrementPromoUsage(c.env.DB, resolvedPromoRowId);
+  if (!result.meta.changes) {
+    return c.json({ error: 'This discount is no longer available. Remove it and review the price before resubmitting.' }, 409);
   }
 
   const quoteId = Number(result.meta.last_row_id);

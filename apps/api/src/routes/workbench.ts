@@ -143,10 +143,18 @@ workbenchRoutes.post('/files/cleanup-expired', async (c) => {
 
   const storage = resolveFileStorage(c.env);
   let deletedCount = 0;
+  let failedCount = 0;
 
   for (const file of expired.results ?? []) {
-    if (storage && storage.provider === file.storage_provider) {
+    if (!storage || storage.provider !== file.storage_provider) {
+      failedCount++;
+      continue;
+    }
+    try {
       await storage.delete(file.storage_key);
+    } catch {
+      failedCount++;
+      continue;
     }
     await c.env.DB.prepare('UPDATE quote_files SET deleted_at = ?1 WHERE id = ?2')
       .bind(now, file.id)
@@ -161,10 +169,13 @@ workbenchRoutes.post('/files/cleanup-expired', async (c) => {
     action: 'expired_files_cleaned',
     entityType: 'quote_file',
     entityId: 'batch',
-    details: { deletedCount },
+    details: { deletedCount, failedCount },
   });
 
-  return c.json({ ok: true, deletedCount });
+  const remaining = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM quote_files WHERE deleted_at IS NULL AND expires_at <= ?1',
+  ).bind(now).first<{ n: number }>();
+  return c.json({ ok: true, deletedCount, failedCount, remainingCount: remaining?.n ?? 0 });
 });
 
 workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {

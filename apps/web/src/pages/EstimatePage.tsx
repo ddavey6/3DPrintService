@@ -304,7 +304,7 @@ export function EstimatePage() {
       <div className="section-header" style={{ marginBottom: 0 }}>
         <h1>Instant Estimate Calculator</h1>
         <p className="muted">
-          Know your sliced grams and printing time from Bambu Studio or MakerWorld? Enter them below for an immediate CAD estimate.
+          Know your sliced grams and printing time from Bambu Studio or MakerWorld? Enter them below for an estimate in Canadian dollars.
         </p>
       </div>
 
@@ -349,10 +349,15 @@ export function EstimatePage() {
           aria-expanded={advancedMode}
           onClick={() => setAdvancedMode((prev) => !prev)}
         >
-          {advancedMode ? 'Hide Advanced Options' : 'Show Advanced (Multi-Plate / CAD / Finishing)'}
+          {advancedMode ? 'Hide Advanced Options' : 'Show Advanced (Multiple plates & finishing)'}
         </button>
       </div>
 
+      <a href="#estimate-summary" className="mobile-estimate" aria-live="polite">
+        <strong>{formatCad(shownEstimate.grandTotalCents)} est.</strong>
+        <span>{formatCad(shownEstimate.depositCents)} deposit</span>
+        <span>{shownEstimate.turnaroundMinDays}–{shownEstimate.turnaroundMaxDays} days ↓</span>
+      </a>
       <div className="estimate-layout">
         <div className="stack">
           {plates.map((plate, pIdx) => (
@@ -436,12 +441,14 @@ export function EstimatePage() {
                       id={`fil-mat-${fil.id}`}
                       className="select"
                       value={fil.materialCode}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setStockStatus('in_stock');
                         updateFilament(plate.id, fil.id, {
                           materialCode: e.target.value,
+                          colourName: '',
                           productId: undefined,
-                        })
-                      }
+                        });
+                      }}
                     >
                       {pricing.rules.materials.map((m) => (
                         <option key={m.code} value={m.code}>
@@ -603,7 +610,7 @@ export function EstimatePage() {
           </div>
         </div>
 
-        <aside className="panel panel-lg sticky-summary stack-sm" aria-live="polite">
+        <aside id="estimate-summary" className="panel panel-lg sticky-summary stack-sm" aria-live="polite">
           <div className="row-between">
             <h3>Estimate Summary</h3>
             <span className="badge badge-warn">Non-binding</span>
