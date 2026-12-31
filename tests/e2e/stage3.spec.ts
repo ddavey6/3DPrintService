@@ -228,6 +228,11 @@ async function run() {
     const addSoBtn = page.locator('#wb-stock-checks button:has-text("Add Special Order")').first();
     if (await addSoBtn.isVisible()) {
       await addSoBtn.click();
+      const price = page.getByLabel('Price per spool (CAD)').first();
+      if (!(await price.inputValue())) {
+        assert.ok(await page.isDisabled('#wb-recalc-btn'));
+        await price.fill('31.99');
+      }
     }
     await page.click('#wb-recalc-btn');
     await page.waitForSelector('#wb-grand-total');

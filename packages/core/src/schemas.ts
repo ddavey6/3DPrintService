@@ -148,10 +148,11 @@ export const specialOrderModeSchema = z.enum([
 ]);
 
 export const specialOrderItemSchema = z.object({
+  stockKey: z.string().min(1).max(300).optional(),
   label: z.string().max(120).optional(),
   mode: specialOrderModeSchema.default('unused_spool_formula'),
   spoolWeightGrams: z.number().min(1).max(10000).default(1000),
-  spoolRetailCostCents: z.number().int().min(0).max(1000000),
+  spoolRetailCostCents: z.number().int().min(1, 'Enter the actual CAD spool price.').max(1000000),
   consumedGrams: z.number().min(0).max(50000),
   spoolsRequired: z.number().int().min(1).max(50).default(1),
   supplierShippingCents: z.number().int().min(0).max(500000).default(0),
@@ -172,7 +173,10 @@ export const quoteCalculationInputSchema = z.object({
   cadDesignHours: z.number().min(0).max(500).default(0),
   finishingHours: z.number().min(0).max(500).default(0),
   isRush: z.boolean().default(false),
-  specialOrders: z.array(specialOrderItemSchema).max(20).default([]),
+  specialOrders: z.array(specialOrderItemSchema).max(20).default([]).refine((orders) => {
+    const keys = orders.flatMap(o => o.stockKey ? [o.stockKey] : []);
+    return new Set(keys).size === keys.length;
+  }, 'Only add each stock shortage once.'),
   discountPercent: z.number().min(0).max(100).default(0),
   discountFixedCents: z.number().int().min(0).max(10000000).default(0),
   manualAdjustmentCents: z.number().int().min(-10000000).max(10000000).default(0),

@@ -46,7 +46,13 @@ interface EditablePlateRow {
   filaments: EditableFilamentRow[];
 }
 
+function stockKey(line: InventoryCheckLine) {
+  return line.matchedProductId ? 'pid:' + line.matchedProductId
+    : line.materialCode + ':' + (line.colourName ?? '').trim().toLowerCase();
+}
+
 interface EditableSpecialOrderRow {
+  stockKey?: string;
   key: number;
   label: string;
   mode: SpecialOrderMode;
@@ -115,6 +121,7 @@ function buildInitialState(detail: AdminQuoteDetail): {
     const specialOrders: EditableSpecialOrderRow[] = (existing.input.specialOrders ?? []).map(
       (so, idx) => ({
         key: 500 + idx,
+        stockKey: so.stockKey,
         label: so.label ?? 'Special-Order Filament',
         mode: so.mode,
         spoolWeightGrams: String(so.spoolWeightGrams ?? 1000),
@@ -646,6 +653,7 @@ export function QuoteWorkbench({
     }));
 
     const mappedSpecialOrders: SpecialOrderItem[] = specialOrders.map((so) => ({
+      stockKey: so.stockKey,
       label: so.label.trim() || 'Special-Order Filament',
       mode: so.mode,
       spoolWeightGrams: Math.max(1, Number(so.spoolWeightGrams) || 1000),
@@ -770,18 +778,24 @@ export function QuoteWorkbench({
 
   const addSpecialOrderFromShortfall = (check: InventoryCheckLine) => {
     const key = allocKey();
+    const group = stockKey(check);
+    if (specialOrders.some(row => row.stockKey === group)) return;
+    const grams = inventoryChecks.filter(line => stockKey(line) === group)
+      .reduce((sum, line) => sum + line.estimatedGrams, 0);
+    const needed = Math.max(0, Number((grams - check.availableGrams).toFixed(2)));
     const retailStr =
-      check.retailPriceCadCents !== null ? (check.retailPriceCadCents / 100).toFixed(2) : '24.99';
+      check.retailPriceCadCents !== null ? (check.retailPriceCadCents / 100).toFixed(2) : '';
     setSpecialOrders((prev) => [
       ...prev,
       {
         key,
+        stockKey: group,
         label: check.matchedProductName || `${check.materialCode} ${check.colourName ?? ''}`.trim(),
         mode: 'unused_spool_formula',
         spoolWeightGrams: String(check.nominalWeightG || 1000),
         spoolRetailCostDollars: retailStr,
-        consumedGrams: String(check.estimatedGrams),
-        spoolsRequired: String(Math.max(1, check.suggestedSpoolsToOrder || 1)),
+        consumedGrams: String(needed),
+        spoolsRequired: String(Math.max(1, Math.ceil(needed / (check.nominalWeightG || 1000)))),
         supplierShippingDollars: '0.00',
         supplierTaxDollars: '0.00',
         customSurchargeDollars: '',
@@ -824,7 +838,11 @@ export function QuoteWorkbench({
       (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((sum, g) => sum + (g ?? 0), 0)) <= 0));
   const dirtyPrice = !calcResult || signature !== pricedSignature ||
     Math.abs(calcResult.totalFilamentGrams - currentGrams) > 0.01 || calcResult.totalPrintMinutes !== currentMinutes;
-  const blocked = !editable || incomplete || !!ocrProgress || approving || recalculating;
+  const invalidSpool = specialOrders.some(row => !(dollarsToCents(row.spoolRetailCostDollars) > 0) ||
+    !(Number(row.spoolWeightGrams) > 0) || !(Number(row.spoolsRequired) >= 1) ||
+    !Number.isInteger(Number(row.spoolsRequired)) || !row.consumedGrams.trim() ||
+    !(Number(row.consumedGrams) >= 0 && Number(row.consumedGrams) <= Number(row.spoolWeightGrams) * Number(row.spoolsRequired)));
+  const blocked = invalidSpool || !editable || incomplete || !!ocrProgress || approving || recalculating;
   const hasProcurementWarn = calcResult?.warnings.some((w) => w.code === 'PROCUREMENT_EXCEEDS_TOTAL');
 
   return (
@@ -1383,7 +1401,7 @@ export function QuoteWorkbench({
                   label: 'Special-Order Spool',
                   mode: 'unused_spool_formula',
                   spoolWeightGrams: '1000',
-                  spoolRetailCostDollars: '22.99',
+                  spoolRetailCostDollars: '',
                   consumedGrams: '100',
                   spoolsRequired: '1',
                   supplierShippingDollars: '0.00',
@@ -1397,6 +1415,7 @@ export function QuoteWorkbench({
           </button>
         </div>
 
+        {invalidSpool && <div className="callout callout-warn">Confirm a positive CAD spool price and weight, a whole spool count and the grams used from these spools before pricing.</div>}
         {specialOrders.length === 0 ? (
           <p className="xsmall muted">None added. Click &ldquo;Recalculate &amp; Check Stock&rdquo; to detect shortfalls automatically.</p>
         ) : (
@@ -1441,11 +1460,15 @@ export function QuoteWorkbench({
                   </select>
                 </div>
                 <div className="field">
-                  <label>Spool Cost ($ CAD)</label>
-                  <input className="input mono" type="number" step="0.01" value={so.spoolRetailCostDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, spoolRetailCostDollars: e.target.value } : x)))} />
+                  <label>Price per spool (CAD)</label>
+                  <input className="input mono" type="number" step="0.01" placeholder="Confirm price" aria-label="Price per spool (CAD)" value={so.spoolRetailCostDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, spoolRetailCostDollars: e.target.value } : x)))} />
                 </div>
                 <div className="field">
-                  <label>Consumed (g)</label>
+                  <label>Spool weight (g)</label>
+                  <input aria-label="Spool weight (g)" className="input mono" type="number" min="1" value={so.spoolWeightGrams} onChange={(e) => setSpecialOrders(prev => prev.map(x => x.key === so.key ? { ...x, spoolWeightGrams: e.target.value } : x))} />
+                </div>
+                <div className="field">
+                  <label>Used from new spools (g)</label>
                   <input className="input mono" type="number" step="0.1" value={so.consumedGrams} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, consumedGrams: e.target.value } : x)))} />
                 </div>
                 <div className="field">
@@ -1461,6 +1484,9 @@ export function QuoteWorkbench({
                   <input className="input mono" type="number" step="0.01" value={so.supplierTaxDollars} onChange={(e) => setSpecialOrders((prev) => prev.map((x) => (x.key === so.key ? { ...x, supplierTaxDollars: e.target.value } : x)))} />
                 </div>
               </div>
+              {so.stockKey && so.mode === 'unused_spool_formula' && (
+                <p className="xsmall muted">All plates combined. Check quantities after edits. The unused share is billed at a minimum of $24.99 per full spool, including handling. Supplier cost uses the price above.</p>
+              )}
               {(so.mode === 'flat_fee' || so.mode === 'reduced_custom') && (
                 <div className="field" style={{ maxWidth: '220px' }}>
                   <label>Custom Surcharge ($ CAD)</label>
@@ -1476,6 +1502,8 @@ export function QuoteWorkbench({
       {!dirtyPrice && (inventoryChecks.length > 0 || printerCompat.length > 0) && (
         <div className="workbench-plate stack-sm" id="wb-stock-checks">
           <div className="small" style={{ fontWeight: 700 }}>Live Inventory &amp; Printer Compatibility</div>
+          {inventoryChecks.some(ck => ck.shortfallGrams > 0 && !specialOrders.some(so => so.stockKey === stockKey(ck))) &&
+            <p className="xsmall callout callout-warn">Stock is short including the safety reserve. Check whether you need another spool. Add each purchase once or leave it out if you will cover the cost.</p>}
           {inventoryChecks.map((ck, i) => (
             <div key={i} className="row-between xsmall" style={{ flexWrap: 'wrap', gap: '8px' }}>
               <span>
@@ -1487,7 +1515,7 @@ export function QuoteWorkbench({
                 <span className={`badge ${ck.status === 'in_stock' ? 'badge-ok' : ck.status === 'special_order' ? 'badge-danger' : 'badge-warn'}`}>
                   {ck.status === 'in_stock' ? 'In Stock' : ck.status === 'special_order' ? 'Special Order' : 'Insufficient'}
                 </span>
-                {ck.shortfallGrams > 0 && (
+                {ck.shortfallGrams > 0 && !specialOrders.some(so => so.stockKey === stockKey(ck)) && (
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -1548,7 +1576,7 @@ export function QuoteWorkbench({
               <div className="summary-line"><span>Rush surcharge</span><span className="mono">{formatCad(calcResult.rushSurchargeCents)}</span></div>
             )}
             {calcResult.specialOrderSurchargeCents > 0 && (
-              <div className="summary-line"><span>Special-order procurement</span><span className="mono">{formatCad(calcResult.specialOrderSurchargeCents)}</span></div>
+              <div className="summary-line"><span>Special-order filament &amp; handling</span><span className="mono">{formatCad(calcResult.specialOrderSurchargeCents)}</span></div>
             )}
             {calcResult.discountCents > 0 && (
               <div className="summary-line">
@@ -1628,6 +1656,9 @@ export function QuoteWorkbench({
                 )}
               </span>
             </div>
+            {estimatedProfitability.directOtherCostsCents > 0 && (
+              <div className="summary-line"><span>Unused filament, shipping and supplier tax</span><span>-{formatCad(estimatedProfitability.directOtherCostsCents)}</span></div>
+            )}
             <div className="summary-line">
               <span className="muted">Est. studio labour</span>
               <span className="mono">-{formatCad(estimatedProfitability.labourCostCents)}</span>

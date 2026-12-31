@@ -688,6 +688,9 @@ export function EstimatePage() {
               </span>
             </div>
 
+            {(detectedStockStatus ?? stockStatus) !== 'in_stock' && (
+              <p className="xsmall muted">If we need to order filament, the reviewed quote will show any extra filament and handling charges before you accept.</p>
+            )}
             <div className="summary-line summary-line-deposit">
               <span>Estimated Deposit</span>
               <span id="est-deposit-value" className="mono">

@@ -221,6 +221,24 @@ describe('calculateQuote — multi-material, multi-plate & double-count guards',
 });
 
 describe('calculateQuote — special order, services, rush, discounts, BC tax & deposits', () => {
+  it('preserves automatic unused-stock earnings without counting handling as spool cost', () => {
+    for (const cost of [1999, 2199, 2299, 3199, 4499, 16599]) {
+      for (const grams of [1, 100, 334.16, 999, 1000]) {
+        const result = calculateQuote({
+          plates: [{ printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: grams }] }],
+          specialOrders: [{ stockKey: 'pid:1', mode: 'unused_spool_formula', spoolWeightGrams: 1000,
+            spoolsRequired: 1, spoolRetailCostCents: cost, consumedGrams: grams,
+            supplierShippingCents: 250, supplierTaxCents: 100 }],
+        }, DEFAULT_PRICING_RULES);
+        const line = result.specialOrderLines[0]!;
+        const basis = Math.max(2499, cost);
+        expect(line.surchargeCents).toBe(basis - Math.round(basis * (grams / 1000)) + 350);
+        expect(line.procurementCostCents).toBe(cost + 350);
+        expect(line.handlingCents).toBe(line.surchargeCents - line.unusedPortionCents - 350);
+      }
+    }
+  });
+
   it('matches spec special-order example: $20 print + $22.99 spool (100g used) = $40.69 total', () => {
     const result = calculateQuote(
       {
