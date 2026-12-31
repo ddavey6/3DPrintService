@@ -7,6 +7,11 @@ import {
   type NotificationEventType,
 } from '@cv3dp/core';
 import type { Env } from '../types.ts';
+import {
+  isValidVapidConfig,
+  sendWebPushNotification,
+  type WebPushVapidConfig,
+} from './web-push.ts';
 
 export const BREVO_FREE_DAILY_LIMIT = 300;
 export const BREVO_DAILY_SOFT_CAP = 285;
@@ -17,9 +22,23 @@ export interface NotificationProviderStatus {
   adminNotificationEmailConfigured: boolean;
   ntfyConfigured: boolean;
   ntfyServerUrl: string;
+  webPushConfigured: boolean;
+  webPushPublicKey: string;
+  webPushDeviceCount: number;
   brevoSentToday: number;
   brevoDailyLimit: number;
   brevoSoftCap: number;
+}
+
+export function getWebPushVapidConfig(env: Env): WebPushVapidConfig | null {
+  const publicKey = env.VAPID_PUBLIC_KEY?.trim() ?? '';
+  const privateKey = env.VAPID_PRIVATE_KEY?.trim() ?? '';
+  const subject =
+    env.VAPID_SUBJECT?.trim() ||
+    (env.PUBLIC_BASE_URL?.trim().startsWith('https://') ? env.PUBLIC_BASE_URL.trim() : '') ||
+    'mailto:admin@comoxvalley3d.local';
+  const candidate = { publicKey, privateKey, subject };
+  return isValidVapidConfig(candidate) ? candidate : null;
 }
 
 export async function getBrevoSentTodayCount(db: D1Database): Promise<number> {
@@ -43,13 +62,23 @@ export async function getNotificationProviderStatus(
   const brevoConfigured = Boolean(env.BREVO_API_KEY?.trim() && brevoSenderEmail);
   const ntfyServerUrl = (env.NTFY_SERVER_URL?.trim() || 'https://ntfy.sh').replace(/\/+$/, '');
   const ntfyConfigured = Boolean(env.NTFY_TOPIC?.trim());
-  const brevoSentToday = await getBrevoSentTodayCount(db);
+  const vapid = getWebPushVapidConfig(env);
+  const [brevoSentToday, subCountRow] = await Promise.all([
+    getBrevoSentTodayCount(db),
+    db
+      .prepare('SELECT COUNT(*) as cnt FROM admin_push_subscriptions WHERE is_active = 1')
+      .first<{ cnt: number }>()
+      .catch(() => ({ cnt: 0 })),
+  ]);
   return {
     brevoConfigured,
     brevoSenderEmail,
     adminNotificationEmailConfigured: Boolean(env.ADMIN_NOTIFICATION_EMAIL?.trim()),
     ntfyConfigured,
     ntfyServerUrl,
+    webPushConfigured: Boolean(vapid),
+    webPushPublicKey: vapid ? vapid.publicKey : '',
+    webPushDeviceCount: Number(subCountRow?.cnt ?? 0),
     brevoSentToday,
     brevoDailyLimit: BREVO_FREE_DAILY_LIMIT,
     brevoSoftCap: BREVO_DAILY_SOFT_CAP,
@@ -366,20 +395,106 @@ export async function dispatchNotification(
     return { ...logged, error: res.error };
   }
 
-  // push_ntfy
+  // Native Web Push (VAPID) + optional ntfy fallback
+  const vapid = getWebPushVapidConfig(env);
+  if (vapid) {
+    const subsRes = await env.DB.prepare(
+      `SELECT id, endpoint, p256dh, auth
+       FROM admin_push_subscriptions
+       WHERE is_active = 1
+       ORDER BY id ASC`,
+    )
+      .all<{ id: number; endpoint: string; p256dh: string; auth: string }>()
+      .catch(() => ({ results: [] as Array<{ id: number; endpoint: string; p256dh: string; auth: string }> }));
+    const subs = subsRes.results ?? [];
+
+    if (subs.length > 0) {
+      const nowIso = new Date().toISOString();
+      const urgency =
+        params.priority === 'urgent' || params.priority === 'high'
+          ? 'high'
+          : params.priority === 'low'
+            ? 'low'
+            : 'normal';
+
+      const sendResults = await Promise.all(
+        subs.map(async (sub) => {
+          const r = await sendWebPushNotification({
+            subscription: { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
+            payload: {
+              title: params.subject,
+              body: params.body.slice(0, 300),
+              url: params.clickUrl || '/admin/quotes',
+              tag: dedupeKey || params.eventType,
+              icon: '/icon-192.png',
+            },
+            vapid,
+            urgency,
+          });
+          if (r.ok) {
+            await env.DB.prepare(
+              `UPDATE admin_push_subscriptions
+               SET last_success_at = ?1, last_error = '', updated_at = ?1
+               WHERE id = ?2`,
+            )
+              .bind(nowIso, sub.id)
+              .run();
+          } else if (r.gone) {
+            await env.DB.prepare(
+              `UPDATE admin_push_subscriptions
+               SET is_active = 0, last_error = ?1, updated_at = ?2
+               WHERE id = ?3`,
+            )
+              .bind(r.error ?? 'Subscription expired (HTTP 410)', nowIso, sub.id)
+              .run();
+          } else {
+            await env.DB.prepare(
+              `UPDATE admin_push_subscriptions
+               SET last_error = ?1, updated_at = ?2
+               WHERE id = ?3`,
+            )
+              .bind(r.error ?? 'Web Push delivery failed', nowIso, sub.id)
+              .run();
+          }
+          return r;
+        }),
+      );
+
+      const sentCount = sendResults.filter((r) => r.ok).length;
+      const firstErr = sendResults.find((r) => !r.ok)?.error;
+      const logged = await logNotification(env.DB, {
+        quoteId: params.quoteId,
+        channel: 'push_ntfy',
+        recipientRole: params.recipientRole,
+        recipientTarget: `web_push (${sentCount}/${subs.length} device${subs.length === 1 ? '' : 's'})`,
+        eventType: params.eventType,
+        dedupeKey,
+        subject: params.subject,
+        bodyPreview: preview,
+        status: sentCount > 0 ? 'sent' : 'failed',
+        providerMessageId: `webpush:${sentCount}/${subs.length}`,
+        errorMessage: sentCount > 0 ? '' : firstErr ?? 'Web Push delivery failed.',
+      });
+      return { ...logged, error: sentCount > 0 ? undefined : firstErr };
+    }
+  }
+
+  // Fallback to ntfy if configured
   const topic = env.NTFY_TOPIC?.trim() ?? '';
   if (!topic) {
     return logNotification(env.DB, {
       quoteId: params.quoteId,
       channel: 'push_ntfy',
       recipientRole: params.recipientRole,
-      recipientTarget: 'ntfy_unconfigured',
+      recipientTarget: vapid ? 'web_push_no_devices' : 'push_unconfigured',
       eventType: params.eventType,
       dedupeKey,
       subject: params.subject,
       bodyPreview: preview,
       status: 'skipped_unconfigured',
-      errorMessage: 'NTFY_TOPIC secret not configured.',
+      errorMessage: vapid
+        ? 'No devices subscribed to Web Push yet. Open Admin -> Notifications on your iPhone or browser to enable.'
+        : 'Web Push VAPID keys or NTFY_TOPIC secret not configured.',
     });
   }
 

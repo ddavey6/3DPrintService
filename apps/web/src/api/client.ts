@@ -486,6 +486,15 @@ export interface AdminNotificationLog {
   createdAt: string;
 }
 
+export interface AdminPushDevice {
+  id: number;
+  deviceLabel: string;
+  endpointHost: string;
+  lastSuccessAt: string | null;
+  lastError: string;
+  createdAt: string;
+}
+
 export interface AdminNotificationsResponse {
   providers: {
     brevoConfigured: boolean;
@@ -493,10 +502,14 @@ export interface AdminNotificationsResponse {
     adminNotificationEmailConfigured: boolean;
     ntfyConfigured: boolean;
     ntfyServerUrl: string;
+    webPushConfigured: boolean;
+    webPushPublicKey: string;
+    webPushDeviceCount: number;
     brevoSentToday: number;
     brevoDailyLimit: number;
     brevoSoftCap: number;
   };
+  pushDevices: AdminPushDevice[];
   logs: AdminNotificationLog[];
 }
 
@@ -1371,6 +1384,24 @@ export const api = {
       '/api/admin/notifications/test',
       { method: 'POST', body: JSON.stringify(body) },
     ),
+  subscribeWebPush: (body: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    deviceLabel?: string;
+  }) =>
+    apiRequest<{ ok: boolean; id: number; deviceLabel: string }>(
+      '/api/admin/notifications/push-subscriptions',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+  unsubscribeWebPush: (endpoint: string) =>
+    apiRequest<{ ok: boolean }>('/api/admin/notifications/push-subscriptions/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
+  deletePushDevice: (id: number) =>
+    apiRequest<{ ok: boolean }>(`/api/admin/notifications/push-subscriptions/${id}`, {
+      method: 'DELETE',
+    }),
 
   // Stage 5: Bambu Lab Read-Only Sync, Bridge Tokens, Simulator & Print Job Reconciliation
   updatePrinter: (
