@@ -14,6 +14,7 @@ import {
   api,
   type AdminCatalogueProduct,
   type AdminPrinterInfo,
+  type AdminPromoCodeItem,
   type AdminQuoteDetail,
   type InventoryCheckLine,
   type PrinterCompatibilityResult,
@@ -229,6 +230,17 @@ export function QuoteWorkbench({
   const [assignedPrinterId, setAssignedPrinterId] = useState(
     () => buildInitialState(detail).assignedPrinterId,
   );
+  const [selectedPromoCode, setSelectedPromoCode] = useState(detail.quote.promoCode ?? '');
+  const [availablePromos, setAvailablePromos] = useState<AdminPromoCodeItem[]>([]);
+
+  useEffect(() => {
+    api
+      .listPromoCodes()
+      .then((res) => setAvailablePromos(res.items))
+      .catch(() => {
+        // Non-blocking: admin can still use saved promo or custom % / $ discounts
+      });
+  }, []);
 
   // Import state
   const [slicerNotice, setSlicerNotice] = useState<{
@@ -301,6 +313,7 @@ export function QuoteWorkbench({
     setManualAdjustmentReason(init.manualAdjustmentReason);
     setSpecialOrders(init.specialOrders);
     setAssignedPrinterId(init.assignedPrinterId);
+    setSelectedPromoCode(detail.quote.promoCode ?? '');
     setCalcResult(detail.quote.approvedQuote ?? detail.quote.estimate);
     setDetectedStockStatus(detail.quote.reviewedInput?.input.stockStatus ?? 'in_stock');
     setEstimatedProfitability(detail.estimatedProfitability ?? null);
@@ -666,6 +679,7 @@ export function QuoteWorkbench({
         assignedPrinterId: assignedPrinterId ? Number(assignedPrinterId) : null,
         saveAsPrepared: true,
         filamentProductIds,
+        promoCode: selectedPromoCode,
         ...(pendingImportMeta ? { slicerImport: pendingImportMeta } : {}),
       });
       setCalcResult(res.result);
@@ -699,6 +713,7 @@ export function QuoteWorkbench({
         input,
         assignedPrinterId: assignedPrinterId ? Number(assignedPrinterId) : null,
         filamentProductIds,
+        promoCode: selectedPromoCode,
         expiryDays: Math.min(60, Math.max(1, Math.floor(Number(expiryDays) || 14))),
         publicNote: publicNote.trim(),
         showFilamentBreakdown,
@@ -1265,18 +1280,44 @@ export function QuoteWorkbench({
         </div>
         <div className="grid-3">
           <div className="field">
-            <label htmlFor="wb-disc-pct">Discount (%)</label>
+            <label htmlFor="wb-promo-code">Promo / Discount Code</label>
+            <select
+              id="wb-promo-code"
+              className="select"
+              value={selectedPromoCode}
+              onChange={(e) => setSelectedPromoCode(e.target.value)}
+            >
+              <option value="">None</option>
+              {selectedPromoCode &&
+                !availablePromos.some((p) => p.code === selectedPromoCode) && (
+                  <option value={selectedPromoCode}>{selectedPromoCode} (applied)</option>
+                )}
+              {availablePromos.map((p) => (
+                <option key={p.id} value={p.code}>
+                  {p.code} —{' '}
+                  {p.discountType === 'percent'
+                    ? `${p.discountPercent}% off`
+                    : p.discountType === 'fixed_cents'
+                      ? `${formatCad(p.discountFixedCents)} off`
+                      : `Friends Near-Cost (${p.friendsMaterialPercent}% mat)`}
+                  {!p.isActive ? ' [Paused]' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="wb-disc-pct">Custom Discount (%)</label>
             <input id="wb-disc-pct" className="input mono" type="number" min="0" max="100" step="1" value={discountPercent} onChange={(e) => setDiscountPercent(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="wb-disc-cad">Discount ($ CAD)</label>
+            <label htmlFor="wb-disc-cad">Custom Discount ($ CAD)</label>
             <input id="wb-disc-cad" className="input mono" type="number" min="0" step="0.01" value={discountFixedDollars} onChange={(e) => setDiscountFixedDollars(e.target.value)} />
           </div>
-          <label className="checkbox-row" style={{ alignSelf: 'end', minHeight: '42px', padding: 0 }}>
-            <input id="wb-rush" type="checkbox" checked={isRush} onChange={(e) => setIsRush(e.target.checked)} />
-            <span className="small">Rush (+{detail.quote.pricingSnapshot.rushSurchargePercent}%)</span>
-          </label>
         </div>
+        <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
+          <input id="wb-rush" type="checkbox" checked={isRush} onChange={(e) => setIsRush(e.target.checked)} />
+          <span className="small">Rush order (+{detail.quote.pricingSnapshot.rushSurchargePercent}% surcharge)</span>
+        </label>
         <div className="grid-2">
           <div className="field">
             <label htmlFor="wb-manual-adj-cad">Manual Price Adjustment (+ / - $ CAD)</label>
@@ -1484,7 +1525,10 @@ export function QuoteWorkbench({
               <div className="summary-line"><span>Special-order procurement</span><span className="mono">{formatCad(calcResult.specialOrderSurchargeCents)}</span></div>
             )}
             {calcResult.discountCents > 0 && (
-              <div className="summary-line"><span>Discount</span><span className="mono">-{formatCad(calcResult.discountCents)}</span></div>
+              <div className="summary-line">
+                <span>Discount{calcResult.promoCode ? ` (${calcResult.promoCode})` : ''}</span>
+                <span className="mono">-{formatCad(calcResult.discountCents)}</span>
+              </div>
             )}
             {(calcResult.manualAdjustmentCents ?? 0) !== 0 && (
               <div id="wb-manual-adj-line" className="summary-line">

@@ -8,6 +8,7 @@ import {
   sanitizeDownloadFilename,
   type OrderStatus,
   type PricingRules,
+  type PromoRuleSnapshot,
   type QuoteCalculationInput,
   type QuoteCalculationResult,
 } from '@cv3dp/core';
@@ -15,6 +16,7 @@ import { Hono } from 'hono';
 import type { HonoEnv } from '../types.ts';
 import { decryptToken, getRequiredSessionSecret } from '../lib/crypto.ts';
 import { notifyCustomerOrderEvent } from '../lib/notifications.ts';
+import { normalizePromoCode, resolvePromoCodeForAdmin } from '../lib/promo.ts';
 import { getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import {
   computeInventoryAndPrinterChecks,
@@ -187,7 +189,8 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
   }
 
   const quote = await c.env.DB.prepare(
-    `SELECT q.id, q.quote_number, q.status, q.pricing_snapshot_json, p.version_number as pricing_version_number
+    `SELECT q.id, q.quote_number, q.status, q.pricing_snapshot_json, q.promo_code, q.promo_snapshot_json,
+            p.version_number as pricing_version_number
      FROM quotes q
      JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
      WHERE q.id = ?1`,
@@ -198,11 +201,37 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
       quote_number: string;
       status: OrderStatus;
       pricing_snapshot_json: string;
+      promo_code: string | null;
+      promo_snapshot_json: string | null;
       pricing_version_number: number;
     }>();
 
   if (!quote) {
     return c.json({ error: 'Quote not found.' }, 404);
+  }
+
+  const existingPromoSnapshot: PromoRuleSnapshot | null = quote.promo_snapshot_json
+    ? (JSON.parse(quote.promo_snapshot_json) as PromoRuleSnapshot)
+    : null;
+  let effectivePromoSnapshot: PromoRuleSnapshot | null = existingPromoSnapshot;
+  const requestedPromoCode =
+    parsed.data.promoCode !== undefined
+      ? parsed.data.promoCode
+      : parsed.data.input.promoCode !== undefined && parsed.data.input.promoCode !== ''
+        ? parsed.data.input.promoCode
+        : undefined;
+
+  if (requestedPromoCode !== undefined) {
+    const norm = normalizePromoCode(requestedPromoCode);
+    if (!norm) {
+      effectivePromoSnapshot = null;
+    } else {
+      const resolved = await resolvePromoCodeForAdmin(c.env.DB, norm, existingPromoSnapshot);
+      if (!resolved) {
+        return c.json({ error: `Promo code "${norm}" was not found.` }, 400);
+      }
+      effectivePromoSnapshot = resolved;
+    }
   }
 
   const lockedRules = JSON.parse(quote.pricing_snapshot_json) as PricingRules;
@@ -223,6 +252,7 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
 
   const calculationInput: QuoteCalculationInput = {
     ...parsed.data.input,
+    promoRule: effectivePromoSnapshot,
     stockStatus: effectiveStockStatus,
     classification: 'reviewed_quote',
   };
@@ -252,8 +282,10 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
          estimated_deposit_cents = ?4,
          assigned_printer_id = COALESCE(?5, assigned_printer_id),
          status = ?6,
-         updated_at = ?7
-     WHERE id = ?8`,
+         promo_code = ?7,
+         promo_snapshot_json = ?8,
+         updated_at = ?9
+     WHERE id = ?10`,
   )
     .bind(
       JSON.stringify({
@@ -265,6 +297,8 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
       calculated.depositCents,
       printerId,
       nextStatus,
+      effectivePromoSnapshot?.code ?? '',
+      effectivePromoSnapshot ? JSON.stringify(effectivePromoSnapshot) : null,
       now,
       id,
     )
@@ -357,7 +391,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
 
   const quote = await c.env.DB.prepare(
     `SELECT q.id, q.quote_number, q.status, q.customer_name, q.customer_email, q.public_token_enc,
-            q.pricing_snapshot_json, q.reviewed_input_json,
+            q.pricing_snapshot_json, q.reviewed_input_json, q.promo_code, q.promo_snapshot_json,
             p.version_number as pricing_version_number
      FROM quotes q
      JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
@@ -373,11 +407,37 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       public_token_enc: string;
       pricing_snapshot_json: string;
       reviewed_input_json: string | null;
+      promo_code: string | null;
+      promo_snapshot_json: string | null;
       pricing_version_number: number;
     }>();
 
   if (!quote) {
     return c.json({ error: 'Quote not found.' }, 404);
+  }
+
+  const existingPromoSnapshot: PromoRuleSnapshot | null = quote.promo_snapshot_json
+    ? (JSON.parse(quote.promo_snapshot_json) as PromoRuleSnapshot)
+    : null;
+  let effectivePromoSnapshot: PromoRuleSnapshot | null = existingPromoSnapshot;
+  const requestedPromoCode =
+    parsed.data.promoCode !== undefined
+      ? parsed.data.promoCode
+      : parsed.data.input?.promoCode !== undefined && parsed.data.input.promoCode !== ''
+        ? parsed.data.input.promoCode
+        : undefined;
+
+  if (requestedPromoCode !== undefined) {
+    const norm = normalizePromoCode(requestedPromoCode);
+    if (!norm) {
+      effectivePromoSnapshot = null;
+    } else {
+      const resolved = await resolvePromoCodeForAdmin(c.env.DB, norm, existingPromoSnapshot);
+      if (!resolved) {
+        return c.json({ error: `Promo code "${norm}" was not found.` }, 400);
+      }
+      effectivePromoSnapshot = resolved;
+    }
   }
 
   const lockedRules = JSON.parse(quote.pricing_snapshot_json) as PricingRules;
@@ -421,6 +481,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
 
   const effectiveInput: QuoteCalculationInput = {
     ...inputToUse,
+    promoRule: effectivePromoSnapshot,
     stockStatus: effectiveStockStatus,
     classification: 'reviewed_quote',
   };
@@ -510,8 +571,10 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
          approved_at = ?6,
          quote_expires_at = ?7,
          assigned_printer_id = COALESCE(?8, assigned_printer_id),
+         promo_code = ?9,
+         promo_snapshot_json = ?10,
          updated_at = ?6
-     WHERE id = ?9`,
+     WHERE id = ?11`,
   )
     .bind(
       JSON.stringify({
@@ -525,6 +588,8 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       nowIso,
       expiresAtIso,
       parsed.data.assignedPrinterId ?? null,
+      effectivePromoSnapshot?.code ?? '',
+      effectivePromoSnapshot ? JSON.stringify(effectivePromoSnapshot) : null,
       id,
     )
     .run();

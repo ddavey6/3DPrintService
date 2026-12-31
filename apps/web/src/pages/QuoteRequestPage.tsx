@@ -41,6 +41,8 @@ interface PendingUploadFile {
 interface EstimateTransferPayload {
   calcInput: QuoteCalculationInput;
   summary: QuoteCalculationResult;
+  promoCode?: string;
+  promoSummary?: string;
 }
 
 interface DraftQuoteRecord {
@@ -129,6 +131,13 @@ export function QuoteRequestPage() {
   const initialRush = initialTransfer
     ? Boolean(initialTransfer.calcInput.isRush)
     : searchParams.get('rush') === '1';
+  const initialPromo = (
+    initialTransfer?.promoCode ||
+    searchParams.get('promo') ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
 
   const initialMatRows = initialTransfer
     ? extractMaterialRowsFromTransfer(initialTransfer)
@@ -155,6 +164,16 @@ export function QuoteRequestPage() {
   // P0-3 Turnstile state
   const [turnstileToken, setTurnstileToken] = useState('');
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
+
+  // Discount / Promo code state
+  const [promoInput, setPromoInput] = useState(initialPromo);
+  const [appliedPromo, setAppliedPromo] = useState<{ code: string; summary: string } | null>(() =>
+    initialPromo
+      ? { code: initialPromo, summary: initialTransfer?.promoSummary || 'Discount code applied' }
+      : null,
+  );
+  const [promoChecking, setPromoChecking] = useState(false);
+  const [promoError, setPromoError] = useState<string | null>(null);
 
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -358,6 +377,31 @@ export function QuoteRequestPage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleApplyPromo = async () => {
+    const cleaned = promoInput.trim().toUpperCase();
+    if (!cleaned) {
+      setPromoError('Enter a discount code.');
+      return;
+    }
+    setPromoChecking(true);
+    setPromoError(null);
+    try {
+      const res = await api.validatePromoCode(cleaned);
+      if (res.valid) {
+        setAppliedPromo({ code: res.code, summary: res.summary });
+        setPromoInput(res.code);
+      } else {
+        setAppliedPromo(null);
+        setPromoError('Invalid or expired discount code.');
+      }
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err instanceof Error ? err.message : 'Invalid or expired discount code.');
+    } finally {
+      setPromoChecking(false);
+    }
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -399,6 +443,7 @@ export function QuoteRequestPage() {
           qualityRequirement,
           notes,
           isRush,
+          ...(appliedPromo ? { promoCode: appliedPromo.code } : {}),
           knownGrams: gramsVal && gramsVal > 0 ? gramsVal : undefined,
           knownPrintMinutes: totalMins && totalMins > 0 ? totalMins : undefined,
           ...(transferredEstimate
@@ -1186,6 +1231,61 @@ export function QuoteRequestPage() {
               value={customerPhone}
               onChange={(e) => setCustomerPhone(e.target.value)}
             />
+          </div>
+
+          <div className="panel-subtle stack-sm" style={{ maxWidth: '460px' }}>
+            <label htmlFor="quote-promo-code" className="small" style={{ fontWeight: 700 }}>
+              Apply Discount Code (optional)
+            </label>
+            {appliedPromo ? (
+              <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
+                <span className="small">
+                  <span className="badge badge-ok mono">{appliedPromo.code}</span>{' '}
+                  <span className="muted">{appliedPromo.summary}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    setAppliedPromo(null);
+                    setPromoInput('');
+                    setPromoError(null);
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="row" style={{ gap: '8px' }}>
+                <input
+                  id="quote-promo-code"
+                  className="input mono"
+                  type="text"
+                  placeholder="Enter discount code"
+                  value={promoInput}
+                  onChange={(e) => {
+                    setPromoInput(e.target.value.toUpperCase());
+                    if (promoError) setPromoError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleApplyPromo();
+                    }
+                  }}
+                />
+                <button
+                  id="quote-promo-apply-btn"
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => void handleApplyPromo()}
+                  disabled={promoChecking}
+                >
+                  {promoChecking ? 'Checking...' : 'Apply'}
+                </button>
+              </div>
+            )}
+            {promoError && <p className="xsmall" style={{ color: 'var(--danger)', margin: 0 }}>{promoError}</p>}
           </div>
 
           <hr className="divider" />
