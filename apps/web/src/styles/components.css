@@ -2313,3 +2313,94 @@
   .filament-row.quote-material { grid-template-columns: 1fr 1.5fr auto; }
 }
 .quote-material + .stack-sm .chip { white-space: normal; }
+
+/* Customer material comparison: native modal keeps every form's layout and state intact. */
+.filament-compare-actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filament-compare-trigger {
+  min-height: 44px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.filament-compare-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+}
+.filament-compare-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(760px, calc(100% - 24px));
+  max-width: none;
+  max-height: 88vh;
+  max-height: 88dvh;
+  padding: 0;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+.filament-compare-dialog::backdrop {
+  background: rgba(15, 36, 56, 0.55);
+}
+.filament-compare-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: 88vh;
+  max-height: 88dvh;
+}
+.filament-compare-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--color-border-strong);
+  flex-shrink: 0;
+}
+.filament-compare-header h2 { font-size: 1.2rem; margin: 0; }
+.filament-compare-header button { min-height: 44px; }
+.filament-compare-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px;
+}
+.filament-compare-content > p { margin: 0 0 12px; }
+.filament-compare-content > p:last-child { margin: 12px 0 0; }
+.filament-compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: .875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.filament-compare-table th, .filament-compare-table td {
+  padding: 9px 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+.filament-compare-table thead { background: var(--color-surface-subtle); }
+.filament-compare-table thead th:first-child { width: 24%; }
+.filament-compare-table thead th:nth-child(2) { width: 31%; }
+.filament-compare-table tbody th { font-weight: 700; }
+.filament-compare-table tbody tr:nth-child(even) { background: var(--color-surface-inset); }
+.filament-compare-tracking { justify-content: flex-end; }
+@media (max-width: 480px) {
+  .filament-compare-content { padding: 12px 8px; }
+  .filament-compare-table { font-size: .8125rem; }
+  .filament-compare-table th, .filament-compare-table td { padding: 8px 5px; }
+}
