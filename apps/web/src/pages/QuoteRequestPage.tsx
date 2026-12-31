@@ -1217,6 +1217,10 @@ export function QuoteRequestPage() {
                 (Courtenay pickup only — no shipping).
               </span>
             </label>
+
+            <p className="xsmall muted" style={{ margin: '4px 0 0', lineHeight: 1.45 }}>
+              {config.business.businessName} operates solely as a local 3D printing service for customer-supplied files and links. Customers are responsible for ensuring any submitted model or third-party link complies with applicable licence, copyright, and trademark terms, and we reserve the right to decline any request at our discretion.
+            </p>
           </div>
 
           <TurnstileWidget
