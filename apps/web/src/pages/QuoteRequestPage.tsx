@@ -1,3 +1,4 @@
+import { FilamentComparison } from '../components/FilamentComparison.tsx';
 import { Suspense, lazy, useCallback, useEffect, useState, type DragEvent, type FormEvent } from 'react';
 import {
   AVAILABILITY_LABELS,
@@ -885,9 +886,12 @@ export function QuoteRequestPage() {
         </div>
 
         <div className="panel panel-lg stack">
-          <div className="section-step-head">
-            <span className="step-badge step-badge-2">2</span>
-            <h3>Material, Colour &amp; Print Options</h3>
+          <div className="row-between filament-compare-actions">
+            <div className="section-step-head">
+              <span className="step-badge step-badge-2">2</span>
+              <h3>Material, Colour &amp; Print Options</h3>
+            </div>
+            <FilamentComparison />
           </div>
           {transferredEstimate ? (
             <p className="small">Copies, materials and weights are set by the imported plates above.

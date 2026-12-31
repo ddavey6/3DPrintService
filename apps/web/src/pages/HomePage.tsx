@@ -1,3 +1,4 @@
+import { FilamentComparison } from '../components/FilamentComparison.tsx';
 import { formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
 import {
@@ -192,9 +193,12 @@ export function HomePage() {
             <h2>Materials &amp; Rates</h2>
             <p className="muted">Priced transparently by total sliced filament weight in Canadian dollars.</p>
           </div>
-          <Link to="/materials" className="btn btn-secondary btn-sm">
-            View All {pricing.rules.materials.length} Materials
-          </Link>
+          <div className="row filament-compare-actions">
+            <FilamentComparison />
+            <Link to="/materials" className="btn btn-secondary btn-sm">
+              View All {pricing.rules.materials.length} Materials
+            </Link>
+          </div>
         </div>
 
         <div className="grid-3">

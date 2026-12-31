@@ -1,3 +1,4 @@
+import { FilamentComparison } from '../components/FilamentComparison.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AVAILABILITY_LABELS, formatCad } from '@cv3dp/core';
 import { Link } from 'react-router-dom';
@@ -93,9 +94,12 @@ export function MaterialsPage() {
             Priced in CAD per 100 g of total sliced filament, plus {formatCad(pricing.rules.machineHourRateCents)}/hr machine time ({formatCad(pricing.rules.minimumOrderCents)} minimum order).
           </p>
         </div>
-        <Link to="/estimate" className="btn btn-primary btn-sm">
-          Open Calculator
-        </Link>
+        <div className="row filament-compare-actions">
+          <FilamentComparison />
+          <Link to="/estimate" className="btn btn-primary btn-sm">
+            Open Calculator
+          </Link>
+        </div>
       </div>
 
       {/* Live Colour Availability Browser */}
@@ -275,7 +279,10 @@ export function MaterialsPage() {
       </section>
 
       <section className="stack">
-        <h2>Base Material Pricing Table</h2>
+        <div className="row-between filament-compare-actions">
+          <h2>Base Material Pricing Table</h2>
+          <FilamentComparison />
+        </div>
         <div className="table-wrap">
           <table className="data-table">
             <thead>

@@ -1,3 +1,4 @@
+import { FilamentComparison } from '../components/FilamentComparison.tsx';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PAYMENT_STATE_LABELS, formatCad, formatDuration } from '@cv3dp/core';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -570,9 +571,12 @@ export function TrackOrderPage() {
                   className="workbench-plate stack-xs"
                   style={{ padding: '10px 12px', gap: '6px' }}
                 >
-                  <strong className="xsmall" style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    Detailed Filament Breakdown (Shared on Request)
-                  </strong>
+                  <div className="row-between filament-compare-actions">
+                    <strong className="xsmall" style={{ textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                      Detailed Filament Breakdown (Shared on Request)
+                    </strong>
+                    <FilamentComparison />
+                  </div>
                   {data.approvedQuote.filamentLines.map((fl, idx) => {
                     const sub: string[] = [];
                     if (fl.breakdown?.modelGrams) sub.push(`model ${fl.breakdown.modelGrams} g`);
@@ -719,6 +723,9 @@ export function TrackOrderPage() {
                   .map((m) => `${m.materialCode.replace(/_/g, ' ')}${m.colourName ? ` (${m.colourName})` : ''}`)
                   .join(', ')}
               </span>
+            </li>
+            <li className="filament-compare-tracking">
+              <FilamentComparison />
             </li>
             <li>
               <span className="spec-label">Quantity</span>

@@ -1,3 +1,4 @@
+import { FilamentComparison } from '../components/FilamentComparison.tsx';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AVAILABILITY_LABELS,
@@ -433,6 +434,10 @@ export function EstimatePage() {
                 </label>
               )}
 
+              <div className="row-between filament-compare-actions">
+                <h4>Filament</h4>
+                <FilamentComparison />
+              </div>
               {plate.filaments.map((fil) => (
                 <div key={fil.id} className="filament-row">
                   <div className="field">
