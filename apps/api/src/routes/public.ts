@@ -1366,7 +1366,7 @@ publicRoutes.get('/quotes/:token', async (c) => {
     })),
     pickupDetails,
     filamentSupplierEta: isFilamentStage ? row.filament_supplier_eta : null,
-    bcDisclosure,
+    bcDisclosure: bcDisclosure ? { ...bcDisclosure, ipHash: undefined } : null,
     customerTimeline,
     // Public file metadata only (never storageKey, sha256, or download URL)
     files: (filesRes.results ?? []).map((f) => ({
@@ -1403,7 +1403,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
   const parsed = publicQuoteAcceptSchema.safeParse(rawBody);
   if (!parsed.success) {
     return c.json(
-      { error: 'Please confirm acceptance of the reviewed quote and deposit policy.' },
+      { error: 'Refresh the page and confirm the reviewed quote and deposit policy.' },
       400,
     );
   }
@@ -1417,7 +1417,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
   const row = await c.env.DB.prepare(
     `SELECT id, quote_number, status, customer_name, customer_email,
             approved_quote_json, approved_total_cents, approved_deposit_cents,
-            quote_expires_at, notes
+            quote_expires_at, approved_at, updated_at, notes
      FROM quotes WHERE public_token_hash = ?1`,
   )
     .bind(tokenHash)
@@ -1431,6 +1431,8 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
       approved_total_cents: number | null;
       approved_deposit_cents: number | null;
       quote_expires_at: string | null;
+      approved_at: string | null;
+      updated_at: string;
       notes: string;
     }>();
 
@@ -1444,6 +1446,9 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
   if (!row.approved_quote_json || row.approved_deposit_cents === null) {
     return c.json({ error: 'Reviewed quote pricing is not ready yet.' }, 409);
   }
+  if (parsed.data.approvedAt !== row.approved_at) {
+    return c.json({ error: 'This quote changed. Refresh and review the new offer before accepting.' }, 409);
+  }
   if (row.quote_expires_at && Date.parse(row.quote_expires_at) <= Date.now()) {
     return c.json({ error: 'This reviewed quote has expired. Please contact us for an updated quote.' }, 409);
   }
@@ -1452,6 +1457,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
   const nowIso = new Date().toISOString();
   const approvedObj = JSON.parse(row.approved_quote_json) as QuoteCalculationResult & {
     publicNote?: string;
+    showFilamentBreakdown?: boolean;
   };
   const confirmedObj = {
     ...approvedObj,
@@ -1488,7 +1494,7 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
     ? `${row.notes ? `${row.notes}\n` : ''}[Acceptance note] ${parsed.data.customerNote}`
     : row.notes;
 
-  await c.env.DB.prepare(
+  const saved = await c.env.DB.prepare(
     `UPDATE quotes
      SET status = 'awaiting_deposit',
          approved_quote_json = ?1,
@@ -1497,7 +1503,9 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
          acceptance_snapshot_json = ?4,
          notes = ?5,
          updated_at = ?2
-     WHERE id = ?6`,
+     WHERE id = ?6 AND status = ?7 AND approved_at = ?8 AND accepted_at IS NULL
+       AND approved_quote_json = ?9 AND updated_at = ?10
+       AND (quote_expires_at IS NULL OR quote_expires_at > ?2)`,
   )
     .bind(
       JSON.stringify(confirmedObj),
@@ -1505,9 +1513,10 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
       bcSupplyDate,
       JSON.stringify(acceptanceSnapshot),
       updatedNotes,
-      row.id,
+      row.id, row.status, row.approved_at, row.approved_quote_json, row.updated_at,
     )
     .run();
+  if (!saved.meta.changes) return c.json({ error: 'Quote changed. Refresh before continuing.' }, 409);
 
   for (const ev of stepEvents) {
     await c.env.DB.prepare(
@@ -1552,8 +1561,12 @@ publicRoutes.post('/quotes/:token/accept', async (c) => {
     status: 'awaiting_deposit',
     customerStatus: toCustomerFriendlyStatus('awaiting_deposit'),
     acceptedAt: nowIso,
-    bcDisclosure: acceptanceSnapshot,
-    approvedQuote: confirmedObj,
+    bcDisclosure: { ...acceptanceSnapshot, ipHash: undefined },
+    approvedQuote: {
+      ...confirmedObj,
+      inventoryReserveByMaterial: [],
+      filamentLines: approvedObj.showFilamentBreakdown ? confirmedObj.filamentLines : [],
+    },
     depositInstructions: {
       interacEmail: settings.interacEmail,
       depositCents: row.approved_deposit_cents,

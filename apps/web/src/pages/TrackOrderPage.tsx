@@ -101,16 +101,18 @@ export function TrackOrderPage() {
 
   const handleAccept = async (e: FormEvent) => {
     e.preventDefault();
-    if (!token || !acceptTerms) return;
+    if (!token || !data?.approvedAt || !acceptTerms) return;
     setAccepting(true);
     setAcceptError(null);
     try {
       await api.acceptQuote(token, {
+        approvedAt: data.approvedAt,
         acceptedTerms: true,
         customerNote: acceptNote.trim() || undefined,
       });
       await loadTracked(token);
     } catch (err) {
+      setAcceptTerms(false);
       setAcceptError(err instanceof Error ? err.message : 'Unable to accept quote.');
     } finally {
       setAccepting(false);

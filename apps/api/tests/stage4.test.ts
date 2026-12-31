@@ -188,7 +188,7 @@ async function setupSeededSpoolAndAcceptedOrder(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ acceptedTerms: true, customerNote: 'Thanks!' }),
+      body: JSON.stringify({ acceptedTerms: true, approvedAt: (await approveRes.json() as { approvedAt: string }).approvedAt, customerNote: 'Thanks!' }),
     },
     env,
   );

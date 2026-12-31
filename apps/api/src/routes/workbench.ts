@@ -200,7 +200,7 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
   }
 
   const quote = await c.env.DB.prepare(
-    `SELECT q.id, q.quote_number, q.status, q.pricing_snapshot_json, q.promo_code, q.promo_snapshot_json,
+    `SELECT q.id, q.quote_number, q.status, q.updated_at, q.pricing_snapshot_json, q.promo_code, q.promo_snapshot_json,
             p.version_number as pricing_version_number
      FROM quotes q
      JOIN pricing_rule_versions p ON p.id = q.pricing_version_id
@@ -211,6 +211,7 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
       id: number;
       quote_number: string;
       status: OrderStatus;
+      updated_at: string;
       pricing_snapshot_json: string;
       promo_code: string | null;
       promo_snapshot_json: string | null;
@@ -219,6 +220,10 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
 
   if (!quote) {
     return c.json({ error: 'Quote not found.' }, 404);
+  }
+
+  if (!['quote_requested','awaiting_review','awaiting_slicing','quote_prepared','quote_sent','awaiting_customer_acceptance'].includes(quote.status)) {
+    return c.json({ error: 'This quote is no longer editable. Refresh to see its status.' }, 409);
   }
 
   const existingPromoSnapshot: PromoRuleSnapshot | null = quote.promo_snapshot_json
@@ -269,8 +274,9 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
   };
 
   if (calculationInput.plates.some(p => p.printTimeMinutes <= 0 ||
-      !p.filaments.some(f => (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((n, g) => n + (g ?? 0), 0)) > 0))) {
-    return c.json({ error: 'Every plate needs a print time and filament weight. Check all sliced plates.' }, 400);
+      !p.filaments.every(f => lockedRules.materials.some(m => m.code === f.materialCode) &&
+        (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((n, g) => n + (g ?? 0), 0)) > 0))) {
+    return c.json({ error: 'Every plate needs a print time and each filament needs a valid material and positive weight.' }, 400);
   }
   const calculated = calculateQuote(calculationInput, lockedRules);
   const now = new Date().toISOString();
@@ -289,78 +295,82 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
   const printerId =
     parsed.data.assignedPrinterId !== undefined ? parsed.data.assignedPrinterId : null;
 
-  await c.env.DB.prepare(
-    `UPDATE quotes
-     SET reviewed_input_json = ?1,
-         estimate_json = ?2,
-         estimated_total_cents = ?3,
-         estimated_deposit_cents = ?4,
-         assigned_printer_id = COALESCE(?5, assigned_printer_id),
-         status = ?6,
-         promo_code = ?7,
-         promo_snapshot_json = ?8,
-         updated_at = ?9
-     WHERE id = ?10`,
-  )
-    .bind(
-      JSON.stringify({
-        input: calculationInput,
-        filamentProductIds: parsed.data.filamentProductIds ?? [],
-      }),
-      JSON.stringify(calculated),
-      calculated.grandTotalCents,
-      calculated.depositCents,
-      printerId,
-      nextStatus,
-      effectivePromoSnapshot?.code ?? '',
-      effectivePromoSnapshot ? JSON.stringify(effectivePromoSnapshot) : null,
-      now,
-      id,
-    )
-    .run();
-
-  if (parsed.data.slicerImport) {
-    const si = parsed.data.slicerImport;
-    await c.env.DB.prepare(
-      `INSERT INTO slicer_imports (
-        quote_id, source_type, filename, confidence, extracted_summary_json, warnings_json, created_by_user_id, created_at
-      ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+  // A revision stays a preview until it is approved. Keep the sent offer intact.
+  if (quote.status !== 'quote_sent' && quote.status !== 'awaiting_customer_acceptance') {
+    const saved = await c.env.DB.prepare(
+      `UPDATE quotes
+       SET reviewed_input_json = ?1,
+           estimate_json = ?2,
+           estimated_total_cents = ?3,
+           estimated_deposit_cents = ?4,
+           assigned_printer_id = COALESCE(?5, assigned_printer_id),
+           status = ?6,
+           promo_code = ?7,
+           promo_snapshot_json = ?8,
+           updated_at = ?9
+       WHERE id = ?10 AND updated_at = ?11 AND status = ?12 AND accepted_at IS NULL`,
     )
       .bind(
-        id,
-        si.sourceType,
-        si.filename ?? '',
-        si.confidence ?? null,
-        JSON.stringify(si.extractedSummary ?? {}),
-        JSON.stringify(si.warnings ?? []),
-        user.id,
+        JSON.stringify({
+          input: calculationInput,
+          filamentProductIds: parsed.data.filamentProductIds ?? [],
+        }),
+        JSON.stringify(calculated),
+        calculated.grandTotalCents,
+        calculated.depositCents,
+        printerId,
+        nextStatus,
+        effectivePromoSnapshot?.code ?? '',
+        effectivePromoSnapshot ? JSON.stringify(effectivePromoSnapshot) : null,
         now,
+        id, quote.updated_at, quote.status,
       )
       .run();
-  }
+    if (!saved.meta.changes) return c.json({ error: 'Quote changed. Refresh and review before continuing.' }, 409);
 
-  if (nextStatus !== quote.status) {
-    await c.env.DB.prepare(
-      `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, actor_id, note, created_at)
-       VALUES (?1, ?2, ?3, 'admin', ?4, 'Quote prepared in workbench.', ?5)`,
-    )
-      .bind(id, quote.status, nextStatus, user.id, now)
-      .run();
-  }
+    if (parsed.data.slicerImport) {
+      const si = parsed.data.slicerImport;
+      await c.env.DB.prepare(
+        `INSERT INTO slicer_imports (
+          quote_id, source_type, filename, confidence, extracted_summary_json, warnings_json, created_by_user_id, created_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+      )
+        .bind(
+          id,
+          si.sourceType,
+          si.filename ?? '',
+          si.confidence ?? null,
+          JSON.stringify(si.extractedSummary ?? {}),
+          JSON.stringify(si.warnings ?? []),
+          user.id,
+          now,
+        )
+        .run();
+    }
 
-  await writeAuditLog(c.env.DB, {
-    actorType: 'admin',
-    actorId: user.id,
-    action: 'quote_recalculated',
-    entityType: 'quote',
-    entityId: quote.quote_number,
-    details: {
-      pricingVersionNumber: quote.pricing_version_number,
-      grandTotalCents: calculated.grandTotalCents,
-      overallStockStatus,
-      saveAsPrepared: parsed.data.saveAsPrepared,
-    },
-  });
+    if (nextStatus !== quote.status) {
+      await c.env.DB.prepare(
+        `INSERT INTO quote_events (quote_id, from_status, to_status, actor_type, actor_id, note, created_at)
+         VALUES (?1, ?2, ?3, 'admin', ?4, 'Quote prepared in workbench.', ?5)`,
+      )
+        .bind(id, quote.status, nextStatus, user.id, now)
+        .run();
+    }
+
+    await writeAuditLog(c.env.DB, {
+      actorType: 'admin',
+      actorId: user.id,
+      action: 'quote_recalculated',
+      entityType: 'quote',
+      entityId: quote.quote_number,
+      details: {
+        pricingVersionNumber: quote.pricing_version_number,
+        grandTotalCents: calculated.grandTotalCents,
+        overallStockStatus,
+        saveAsPrepared: parsed.data.saveAsPrepared,
+      },
+    });
+  }
 
   const estimatedProfitability = await computeQuoteEstimatedProfitability(
     c.env.DB,
@@ -405,7 +415,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
   }
 
   const quote = await c.env.DB.prepare(
-    `SELECT q.id, q.quote_number, q.status, q.customer_name, q.customer_email, q.public_token_enc,
+    `SELECT q.id, q.quote_number, q.status, q.updated_at, q.customer_name, q.customer_email, q.public_token_enc,
             q.pricing_snapshot_json, q.reviewed_input_json, q.promo_code, q.promo_snapshot_json,
             p.version_number as pricing_version_number
      FROM quotes q
@@ -417,6 +427,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       id: number;
       quote_number: string;
       status: OrderStatus;
+      updated_at: string;
       customer_name: string;
       customer_email: string;
       public_token_enc: string;
@@ -477,7 +488,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
 
   const productIdsToUse: Array<number | null> =
     parsed.data.filamentProductIds ??
-    storedProductIds ??
+    (parsed.data.input ? undefined : storedProductIds) ??
     inputToUse.plates.flatMap((p) =>
       p.filaments.map((f) => (typeof f.productId === 'number' && f.productId > 0 ? f.productId : null)),
     );
@@ -501,8 +512,9 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     classification: 'reviewed_quote',
   };
   if (effectiveInput.plates.some(p => p.printTimeMinutes <= 0 ||
-      !p.filaments.some(f => (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((n, g) => n + (g ?? 0), 0)) > 0))) {
-    return c.json({ error: 'Every plate needs a print time and filament weight. Check all sliced plates.' }, 400);
+      !p.filaments.every(f => lockedRules.materials.some(m => m.code === f.materialCode) &&
+        (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((n, g) => n + (g ?? 0), 0)) > 0))) {
+    return c.json({ error: 'Every plate needs a print time and each filament needs a valid material and positive weight.' }, 400);
   }
   const result: QuoteCalculationResult = calculateQuote(effectiveInput, lockedRules);
 
@@ -577,7 +589,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     pricingVersionNumber: quote.pricing_version_number,
   };
 
-  await c.env.DB.prepare(
+  const saved = await c.env.DB.prepare(
     `UPDATE quotes
      SET status = 'awaiting_customer_acceptance',
          reviewed_input_json = ?1,
@@ -593,7 +605,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
          promo_code = ?9,
          promo_snapshot_json = ?10,
          updated_at = ?6
-     WHERE id = ?11`,
+     WHERE id = ?11 AND updated_at = ?12 AND status = ?13 AND accepted_at IS NULL`,
   )
     .bind(
       JSON.stringify({
@@ -609,9 +621,10 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       parsed.data.assignedPrinterId ?? null,
       effectivePromoSnapshot?.code ?? '',
       effectivePromoSnapshot ? JSON.stringify(effectivePromoSnapshot) : null,
-      id,
+      id, quote.updated_at, quote.status,
     )
     .run();
+  if (!saved.meta.changes) return c.json({ error: 'Quote changed. Refresh and review before continuing.' }, 409);
 
   let fromState: OrderStatus = quote.status;
   for (const step of transitionPath) {

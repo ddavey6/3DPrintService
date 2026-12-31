@@ -3,6 +3,12 @@
 **Last Updated:** 2026-12-31 (Stages 0–7 + ChatGPT Audit Remediation `P0`/`P1`/`P2` + UX Polish complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
 **Active Stage:** Staging Live & Audit-Hardened — Ready for real spool import, live Bambu Studio file/screenshot calibration, optional Turnstile + Brevo/`ntfy` live secrets, optional Stage 5 LAN Bambu Lab probe, and Production launch approval
 
+## Quote review and acceptance
+
+- Recalculate after editing price inputs. Every plate requires time and every filament requires a priced material and a positive weight. The server checks current stock again.
+- A sent quote stays available during a revision preview. Approving replaces the offer. Older tracking tabs must refresh before accepting. Accepted quotes are locked against repricing.
+- Acceptance responses respect the filament visibility setting and omit internal reservations and IP hashes.
+
 ## Customer filament comparison
 
 - Shared read-only comparison guide opens from Home, Materials, Estimate (each plate), Quote Request, and order tracking. Only configured active materials are shown. General guidance is based on material families and Bambu Lab’s filament comparison guide; actual properties depend on grade and printing conditions. No price, inventory, or form changes are made.

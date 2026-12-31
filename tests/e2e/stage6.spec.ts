@@ -142,7 +142,7 @@ async function run() {
       quotes: Array<{ id: number; customerName: string }>;
     };
     const q1Id = ordersRes1.quotes.find((q) => q.customerName === 'Jordan Lee')!.id;
-    await context.request.post(`${BASE_URL}/api/admin/quotes/${q1Id}/approve`, {
+    const approval = await context.request.post(`${BASE_URL}/api/admin/quotes/${q1Id}/approve`, {
       data: {
         input: {
           plates: [{ name: 'Plate 1', copies: 1, printTimeMinutes: 240, filaments: [{ materialCode: 'PLA_BASIC', totalGrams: 100 }] }],
@@ -157,7 +157,7 @@ async function run() {
         filamentProductIds: [productId],
       },
     });
-    await context.request.post(`${BASE_URL}/api/public/quotes/${t1}/accept`, { data: { acceptedTerms: true } });
+    await context.request.post(`${BASE_URL}/api/public/quotes/${t1}/accept`, { data: { acceptedTerms: true, approvedAt: (await approval.json()).approvedAt } });
     await context.request.post(`${BASE_URL}/api/admin/orders/${q1Id}/payments`, {
       data: { entryType: 'deposit', method: 'interac_etransfer', amountCents: 500, referenceCode: 'DEP-S6-1', autoConfirmDeposit: true, autoReserveFilament: false },
     });

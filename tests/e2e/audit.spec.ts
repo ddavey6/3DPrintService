@@ -215,6 +215,12 @@ async function run() {
     await page.waitForSelector('#wb-grand-total', { timeout: 10000 });
     assert.equal((await page.textContent('#wb-grand-total'))?.trim(), '$26.50', 'P0-1 admin workbench total');
     await page.waitForSelector('#wb-margin-preview', { timeout: 10000 });
+    // Rush changes pricing without changing grams or minutes.
+    await page.click('#wb-rush');
+    assert.ok(await page.isDisabled('#wb-approve-btn'));
+    assert.equal(await page.locator('#wb-grand-total').count(), 0);
+    assert.equal(await page.locator('#wb-margin-preview').count(), 0);
+    await page.click('#wb-rush');
     await page.click('#wb-approve-btn');
     await page.waitForSelector('#wb-message', { timeout: 10000 });
     await page.waitForFunction(() => !document.querySelector('#wb-approve-btn')?.hasAttribute('disabled'), null, {
