@@ -19,7 +19,7 @@ export function PoliciesPage() {
         <div className="grid-2" style={{ gap: '12px' }}>
           <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
             <strong className="small">Free Quotes &amp; Review</strong>
-            <span className="xsmall muted">Every request is manually sliced in Bambu Studio before any price becomes binding.</span>
+            <span className="xsmall muted">Send a ready-to-print 3D file or model link (we don't offer custom CAD design). Every request is sliced in Bambu Studio before any price becomes binding.</span>
           </div>
           <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
             <strong className="small">Local Pickup Only (No Shipping)</strong>
