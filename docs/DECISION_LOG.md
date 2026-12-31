@@ -2,6 +2,7 @@
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-31 | Keep print rates and show handling separately from regular spool cost. | New automatic shortages charge the unused share at the greater of the single-spool price and the previous $24.99 basis, plus shipping and supplier tax. Only actual procurement feeds the deposit cost test. Manual rows keep their existing policy. The margin preview assumes no resale of leftovers. |
 | 2026-12-31 | Require the displayed approval timestamp for acceptance and use conditional database updates. | Only one acceptance can win. An administrator preview must leave the sent quote intact until reapproval. |
 | 2026-12-31 | Keep plate copies authoritative and defer unsplit multi-material estimates. | The legacy quantity field mirrors the first plate. Each plate retains its own copies and slicer multiplication flag. |
 | 2026-12-31 | Consume codes on successful request creation in a D1 batch. | A final use cannot apply to competing requests. Upload retries reuse the existing quote. |

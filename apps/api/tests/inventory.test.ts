@@ -30,7 +30,7 @@ async function loginAdmin(app: ReturnType<typeof createApp>, env: Env): Promise<
 }
 
 describe('CV3DP Stage 2 Inventory, Catalogue & Atomic Reservation API tests', () => {
-  it('seeds authentic Bambu Lab SpoolmanDB catalogue with null retail prices and no leaked secrets publicly', async () => {
+  it('seeds authentic Bambu Lab SpoolmanDB catalogue with Canadian spool prices and no leaked secrets publicly', async () => {
     const app = createApp();
     const env = createTestEnv();
     const cookie = await loginAdmin(app, env);
@@ -51,7 +51,16 @@ describe('CV3DP Stage 2 Inventory, Catalogue & Atomic Reservation API tests', ()
     expect(cat.count).toBeGreaterThanOrEqual(300);
     const bambu = cat.products.filter((p) => p.manufacturer === 'Bambu Lab');
     expect(bambu.length).toBeGreaterThanOrEqual(300);
-    expect(bambu.every((p) => p.retailPriceCadCents === null)).toBe(true);
+    expect(bambu.filter(p => p.retailPriceCadCents !== null)).toHaveLength(292);
+    const retail = (code: string, colour: string) =>
+      bambu.find(p => p.materialCode === code && p.colourName === colour)?.retailPriceCadCents;
+    expect(retail('PLA_BASIC', 'Black')).toBe(2299);
+    expect(retail('PLA_BASIC', 'Aero Black')).toBe(5799);
+    expect(retail('PETG_BASIC_HF', 'Lime Green')).toBe(2199);
+    expect(retail('PETG_BASIC_HF', 'HF Lime Green')).toBeNull();
+    expect(retail('TPU', 'Blaze')).toBe(7699);
+    expect(retail('TPU', 'Frozen')).toBe(7699);
+    expect(retail('TPU', 'Quicksilver')).toBe(5399);
 
     const pubRes = await app.request('http://127.0.0.1:8787/api/public/catalogue?material=PLA_BASIC', {}, env);
     expect(pubRes.status).toBe(200);

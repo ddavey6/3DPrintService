@@ -3,6 +3,12 @@
 **Last Updated:** 2026-12-31 (Stages 0–7 + ChatGPT Audit Remediation `P0`/`P1`/`P2` + UX Polish complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
 **Active Stage:** Staging Live & Audit-Hardened — Ready for real spool import, live Bambu Studio file/screenshot calibration, optional Turnstile + Brevo/`ntfy` live secrets, optional Stage 5 LAN Bambu Lab probe, and Production launch approval
 
+## Canadian spool price review, 2026-12-31
+
+Migration 0010 fills 292 blank seeded catalogue entries from Bambu Lab Canada's regular single-spool CAD prices. Supplier links identify the source by product family and size. These are a dated reference, not a live feed. Confirm colour availability when ordering. Original Silk, PLA Lite, PETG HF, generic TPU and Support for PA/PET lack a confirmed current match (36 rows). Enter the actual price before adding those orders. No physical spool purchase records or saved quotes are rewritten.
+
+A shortage is grouped across plates. Only actual grams beyond available stock drive the suggested purchase. Check the safety reserve, spool weight, shipping and tax before approval. Review linked rows after changing a job. If the studio will reuse leftovers, reduced and waived modes remain available.
+
 ## Quote review and acceptance
 
 - Recalculate after editing price inputs. Every plate requires time and every filament requires a priced material and a positive weight. The server checks current stock again.

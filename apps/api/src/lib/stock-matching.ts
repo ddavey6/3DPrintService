@@ -423,7 +423,7 @@ export async function computeQuoteEstimatedProfitability(
       const spoolCost =
         line.retailPriceCadCents && line.retailPriceCadCents > 0
           ? line.retailPriceCadCents
-          : defaultRetailPerKg;
+          : Math.round(defaultRetailPerKg * (line.nominalWeightG || 1000) / 1000);
       filamentRetailCostCents += calculateFilamentCostCents(
         line.estimatedGrams,
         spoolCost,
@@ -452,6 +452,10 @@ export async function computeQuoteEstimatedProfitability(
 
   return calculateEstimatedJobProfitability({
     revenueCents,
+    // Conservative job margin if none of the leftover spool is ever resold.
+    // The consumed portion is already included in the filament line.
+    directOtherCostsCents: result.specialOrderLines.reduce(
+      (sum, line) => sum + line.unusedPortionCents + line.shippingAndTaxCents, 0),
     filamentActualCostCents: filamentRetailCostCents,
     filamentRetailCostCents,
     printMinutes: result.totalPrintMinutes,

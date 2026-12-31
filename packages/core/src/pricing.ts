@@ -29,7 +29,11 @@ export interface QuotePlateInput {
 
 export type SpecialOrderMode = 'unused_spool_formula' | 'flat_fee' | 'reduced_custom' | 'waived';
 
+// Previous automatic order basis. Keep it separate from the actual supplier cost.
+export const AUTOMATIC_ORDER_BASIS_CENTS = 2499;
+
 export interface SpecialOrderItem {
+  stockKey?: string;
   label?: string;
   mode: SpecialOrderMode;
   spoolWeightGrams: number;
@@ -107,6 +111,7 @@ export interface SpecialOrderLineItemResult {
   spoolTotalCostCents: number;
   consumedReplacementCents: number;
   unusedPortionCents: number;
+  handlingCents?: number;
   shippingAndTaxCents: number;
   surchargeCents: number;
   procurementCostCents: number;
@@ -348,9 +353,15 @@ export function calculateQuote(
     const consumedReplacementCents = Math.round(spoolTotalCostCents * consumedRatio);
     const unusedPortionCents = Math.max(0, spoolTotalCostCents - consumedReplacementCents);
 
+    // Apply the old minimum only to the unused share of new stock-linked orders.
+    // Deposits use the actual procurement cost, never this minimum.
+    const basis = AUTOMATIC_ORDER_BASIS_CENTS * spoolsRequired;
+    const handlingCents = so.stockKey && so.mode === 'unused_spool_formula'
+      ? Math.max(0, basis - Math.round(basis * consumedRatio) - unusedPortionCents)
+      : 0;
     let surchargeCents = 0;
     if (so.mode === 'unused_spool_formula') {
-      surchargeCents = unusedPortionCents + shippingAndTaxCents;
+      surchargeCents = unusedPortionCents + handlingCents + shippingAndTaxCents;
     } else if (so.mode === 'flat_fee' || so.mode === 'reduced_custom') {
       surchargeCents = Math.max(0, so.customSurchargeCents ?? 0) + shippingAndTaxCents;
     } else {
@@ -363,6 +374,7 @@ export function calculateQuote(
       spoolTotalCostCents,
       consumedReplacementCents,
       unusedPortionCents,
+      handlingCents,
       shippingAndTaxCents,
       surchargeCents,
       procurementCostCents,

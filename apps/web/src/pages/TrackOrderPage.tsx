@@ -515,7 +515,7 @@ export function TrackOrderPage() {
                 )}
                 {data.approvedQuote.specialOrderSurchargeCents > 0 && (
                   <div className="summary-line small">
-                    <span>Special-order filament procurement</span>
+                    <span>Special-order filament &amp; handling</span>
                     <span className="mono">{formatCad(data.approvedQuote.specialOrderSurchargeCents)}</span>
                   </div>
                 )}
@@ -622,7 +622,9 @@ export function TrackOrderPage() {
 
               {data.approvedQuote.specialOrderLines.length > 0 && (
                 <p className="xsmall muted">
-                  Note: Any unused filament from special-order spools remains Comox Valley 3D Printing studio property unless otherwise agreed.
+                  {data.approvedQuote.specialOrderLines.some(line => line.handlingCents) &&
+                    `Includes ${formatCad(data.approvedQuote.specialOrderLines.reduce((n, line) => n + (line.handlingCents ?? 0), 0))} for ordering and handling. `}
+                  Any unused filament from special-order spools remains Comox Valley 3D Printing studio property unless otherwise agreed.
                 </p>
               )}
 
