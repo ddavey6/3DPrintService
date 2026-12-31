@@ -342,14 +342,44 @@ export function QuoteWorkbench({
     return k;
   };
 
-  const handleSlicerFile = async (file: File) => {
+  const confirmReplacement = (grams: number, minutes: number, count: number) => {
+    const previous = buildCalculationPayload().input.plates;
+    const oldWeight = previous.reduce((n, p) => n + p.filaments.reduce((sum, f) => sum + (f.totalGrams ?? 0), 0), 0);
+    const oldTime = previous.reduce((n, p) => n + p.printTimeMinutes, 0);
+    if (!oldWeight && !oldTime) return true;
+    if (Math.abs(grams - oldWeight) < 0.005 && oldTime === minutes && previous.length === count) return true;
+    return window.confirm(`Replace the current slicing data?\nCurrent: ${oldWeight.toFixed(2)} g, ${oldTime} min (${previous.length} rows)\nNew: ${grams.toFixed(2)} g, ${minutes} min (${count} rows)\nThese values replace the current plates. They will not be added together.`);
+  };
+
+  const handleSlicerFile = async (files: File[]) => {
+    const file = files[0]!;
+
     setWbError(null);
     setSlicerNotice(null);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const parsed = parseSlicerFile(file.name, bytes);
+      if (files.length > 50 || (files.length > 1 && files.some(f => !/\.gcode$/i.test(f.name)))) {
+        throw new Error('Select one sliced project or up to 50 separate G-code files.');
+      }
+      const parts = [];
+      for (const f of files) parts.push(parseSlicerFile(f.name, new Uint8Array(await f.arrayBuffer())));
+      const parsed = parts[0]!;
+      const sourceName = files.length > 1 ? `${files.length} G-code files` : file.name;
+      if (files.length > 1) {
+        if (parts.some(part => !part.hasSlicingStats)) throw new Error('One or more plates could not be read. No plates were replaced.');
+        parsed.plates = parts.map((part, i) => ({ ...part.plates[0]!, name: `Plate ${i + 1}` }));
+        parsed.plateDetails = parts.map(part => part.plateDetails[0]!);
+        parsed.warnings = parts.flatMap((part,i) => part.warnings.map(w => `Plate ${i+1}: ${w}`));
+        parsed.message = `Imported ${files.length} plates. Check the combined totals below.`;
+      }
 
       if (parsed.hasSlicingStats && parsed.plates.length > 0) {
+        const grams = parsed.plates.flatMap(p => p.filaments).reduce((n, f) => n + (f.totalGrams ?? 0), 0);
+        const minutes = parsed.plates.reduce((n,p) => n + p.printTimeMinutes, 0);
+        if (!confirmReplacement(grams, minutes, parsed.plates.length)) return;
+        setCalcResult(null);
+        setOcrWarnings([]);
+        setOcrRawText(null);
+        setOcrPreviewUrl(null);
         let seq = nextKey;
         const swatches = catalogueProducts.map((cp) => ({
           id: cp.id,
@@ -422,40 +452,40 @@ export function QuoteWorkbench({
         setNextKey(seq);
         setPlates(mappedPlates);
         setImportReview({
-          sourceLabel: file.name,
+          sourceLabel: sourceName,
           mappings: reviewMappings,
         });
         setImportConfirmed(false);
         setPendingImportMeta({
           sourceType: parsed.fileFormat === 'gcode' ? 'gcode' : 'sliced_3mf',
-          filename: file.name,
+          filename: sourceName.slice(0, 200),
           extractedSummary: {
-            plateCount: parsed.plates.length,
+            plateCount: parsed.plates.length, totalGrams: grams, totalPrintMinutes: minutes,
             printerModel: parsed.metadata.printerModel,
             printSettingsId: parsed.metadata.printSettingsId,
           },
-          warnings: parsed.warnings,
+          warnings: parsed.warnings.slice(0, 30),
         });
         setSlicerNotice({
           tone: parsed.warnings.length > 0 ? 'warn' : 'ok',
           message: parsed.message,
-          warnings: parsed.warnings,
+          warnings: parsed.warnings.slice(0, 30),
         });
       } else {
         setPendingImportMeta({
           sourceType: parsed.fileFormat === 'bambu_unsliced_3mf' ? 'unsliced_3mf' : 'manual',
-          filename: file.name,
+          filename: sourceName.slice(0, 200),
           extractedSummary: {
             printerModel: parsed.metadata.printerModel,
             printSettingsId: parsed.metadata.printSettingsId,
             faceCount: parsed.metadata.faceCount,
           },
-          warnings: parsed.warnings,
+          warnings: parsed.warnings.slice(0, 30),
         });
         setSlicerNotice({
           tone: 'warn',
           message: parsed.message,
-          warnings: parsed.warnings,
+          warnings: parsed.warnings.slice(0, 30),
         });
       }
     } catch (err) {
@@ -480,6 +510,15 @@ export function QuoteWorkbench({
       setOcrRawText(parsed.rawText);
       setOcrWarnings(parsed.warnings);
 
+      if (!parsed.plates.length || !parsed.totalGrams || !parsed.totalPrintMinutes ||
+          (detail.quote.materials.length > 1 && !parsed.detectedMaterials.length) ||
+          (parsed.plates.length > 1 && detail.quote.materials.length > 1)) {
+        setWbError('Cannot verify the screenshot totals or material split. Current plates unchanged. Enter values manually or import all sliced files.');
+        return;
+      }
+      if (!confirmReplacement(parsed.totalGrams, parsed.totalPrintMinutes, parsed.plates.length)) return;
+      setCalcResult(null);
+      setSlicerNotice({ tone: 'warn', message: `Screenshot: ${parsed.totalGrams.toFixed(2)} g · ${formatDuration(parsed.totalPrintMinutes)}. Verify all rows before recalculating.` });
       if (parsed.plates.length > 0) {
         let seq = nextKey;
         const swatches = catalogueProducts.map((cp) => ({
@@ -539,11 +578,11 @@ export function QuoteWorkbench({
                 colourName: matched.colourName,
                 productId: matched.productId ? String(matched.productId) : '',
                 totalGrams: f.totalGrams !== undefined ? String(f.totalGrams) : '',
-                modelGrams: parsed.breakdown.modelGrams ? String(parsed.breakdown.modelGrams) : '',
-                supportGrams: parsed.breakdown.supportGrams ? String(parsed.breakdown.supportGrams) : '',
-                flushedGrams: parsed.breakdown.flushedGrams ? String(parsed.breakdown.flushedGrams) : '',
-                primeTowerGrams: parsed.breakdown.primeTowerGrams ? String(parsed.breakdown.primeTowerGrams) : '',
-                brimGrams: parsed.breakdown.brimGrams ? String(parsed.breakdown.brimGrams) : '',
+                modelGrams: f.breakdown?.modelGrams ? String(f.breakdown?.modelGrams) : '',
+                supportGrams: f.breakdown?.supportGrams ? String(f.breakdown?.supportGrams) : '',
+                flushedGrams: f.breakdown?.flushedGrams ? String(f.breakdown?.flushedGrams) : '',
+                primeTowerGrams: f.breakdown?.primeTowerGrams ? String(f.breakdown?.primeTowerGrams) : '',
+                brimGrams: f.breakdown?.brimGrams ? String(f.breakdown?.brimGrams) : '',
                 showBreakdown: false,
               };
             }),
@@ -568,7 +607,7 @@ export function QuoteWorkbench({
           detectedDarkMode: preprocessed.detectedDarkMode,
           inverted: preprocessed.inverted,
         },
-        warnings: parsed.warnings,
+        warnings: parsed.warnings.slice(0, 30),
       });
     } catch (err) {
       setWbError(err instanceof Error ? err.message : 'Screenshot OCR failed.');
@@ -806,6 +845,13 @@ export function QuoteWorkbench({
   const trackingUrl = detail.quote.customerTrackingPath
     ? `${window.location.origin}${detail.quote.customerTrackingPath}`
     : null;
+  const current = buildCalculationPayload().input.plates;
+  const factor = (p: typeof current[number]) => p.quantitiesAlreadyMultiplied ? 1 : p.copies ?? 1;
+  const weight = (p: typeof current[number]) => p.filaments.reduce((n, f) =>
+    n + (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((sum, g) => sum + (g ?? 0), 0)), 0);
+  const currentGrams = current.reduce((n, p) => n + weight(p) * factor(p), 0);
+  const currentMinutes = current.reduce((n, p) => n + p.printTimeMinutes * factor(p), 0);
+  const incomplete = current.some(p => p.printTimeMinutes <= 0 || weight(p) <= 0);
   const hasProcurementWarn = calcResult?.warnings.some((w) => w.code === 'PROCUREMENT_EXCEEDS_TOTAL');
 
   return (
@@ -814,7 +860,7 @@ export function QuoteWorkbench({
         <div>
           <h3>Slicing &amp; Quote Workbench</h3>
           <p className="xsmall muted">
-            Order of preference: 1) Sliced <code>.gcode.3mf</code> / <code>.gcode</code>, 2) Bambu screenshot OCR, 3) Manual entry.
+            Use one source for the whole job. Select all plate G-code files together or one sliced project. A screenshot is an alternative that reads visible numbers. Each import replaces the previous one.
           </p>
         </div>
         <span className="badge mono">Locked v{detail.quote.pricingVersionNumber}</span>
@@ -823,18 +869,18 @@ export function QuoteWorkbench({
       {/* 1. Sliced 3MF / G-code drop */}
       <div className="workbench-plate stack-sm">
         <div className="small" style={{ fontWeight: 700 }}>
-          1. Import Sliced .gcode.3mf / .3mf / .gcode (Exact)
+          1. Import a sliced project or select all plate G-code files
         </div>
         <div className="row" style={{ flexWrap: 'wrap', gap: '8px' }}>
           <input
             id="wb-slicer-file"
             type="file"
-            accept=".3mf,.gcode"
+            accept=".3mf,.gcode" multiple
             className="input"
             style={{ flex: 1, minWidth: '200px', padding: '8px' }}
             onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleSlicerFile(f);
+              const files = Array.from(e.target.files ?? []);
+              if (files.length) void handleSlicerFile(files);
               e.target.value = '';
             }}
           />
@@ -984,6 +1030,11 @@ export function QuoteWorkbench({
         </div>
       )}
 
+      <div className="callout callout-info" id="wb-current-totals">
+        <strong>Current entries · {plates.length} {plates.length === 1 ? 'row' : 'rows'} · {currentGrams.toFixed(2)} g · {formatDuration(currentMinutes)}</strong>
+        <p className="small">Check against the Bambu Studio total for all plates. If only combined totals are available for one material, enter them once in one row and name it “All plates combined”.</p>
+        {incomplete && <strong>Enter a positive time and weight for every plate before pricing.</strong>}
+      </div>
       {/* 3. Editable Plates & Filaments */}
       <div className="stack-sm">
         <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
@@ -1493,13 +1544,15 @@ export function QuoteWorkbench({
         type="button"
         className="btn btn-secondary"
         onClick={() => void handleRecalculate()}
-        disabled={recalculating}
+        disabled={incomplete || !!ocrProgress || recalculating}
       >
         {recalculating ? 'Recalculating...' : 'Recalculate & Check Stock'}
       </button>
 
       {/* Calculated Summary */}
-      {calcResult && (
+      {calcResult && (Math.abs(calcResult.totalFilamentGrams - currentGrams) > 0.01 || calcResult.totalPrintMinutes !== currentMinutes)
+        ? <div className="callout callout-warn">Entries changed. Recalculate to refresh pricing.</div>
+        : calcResult && (
         <div className="workbench-plate stack-sm" id="wb-summary-card">
           <div className="row-between">
             <strong className="small">Calculated Quote Summary (v{detail.quote.pricingVersionNumber})</strong>
@@ -1668,7 +1721,7 @@ export function QuoteWorkbench({
             type="button"
             className="btn btn-primary"
             onClick={() => void handleApprove()}
-            disabled={approving || (Boolean(importReview) && !importConfirmed)}
+            disabled={incomplete || !!ocrProgress || approving || (Boolean(importReview) && !importConfirmed)}
           >
             {approving ? 'Approving...' : 'Approve & Send Quote'}
           </button>
@@ -1751,7 +1804,7 @@ export function QuoteWorkbench({
           type="button"
           className="btn btn-secondary btn-sm"
           onClick={() => void handleRecalculate()}
-          disabled={recalculating}
+          disabled={incomplete || !!ocrProgress || recalculating}
         >
           {recalculating ? 'Calculating...' : 'Recalculate'}
         </button>
@@ -1759,7 +1812,7 @@ export function QuoteWorkbench({
           type="button"
           className="btn btn-primary btn-sm"
           onClick={() => void handleApprove()}
-          disabled={approving || (Boolean(importReview) && !importConfirmed)}
+          disabled={incomplete || !!ocrProgress || approving || (Boolean(importReview) && !importConfirmed)}
         >
           {approving ? 'Approving...' : 'Approve'}
         </button>

@@ -211,6 +211,16 @@ describe('CV3DP Stage 3 API — uploads, workbench, approval & Google Drive adap
         },
       ],
     };
+    for (const action of ['recalculate', 'approve']) {
+      const missingTime = await app.request(
+        `https://test.cv3dp.local/api/admin/quotes/${quoteId}/${action}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ input: { plates: [{ ...underpricedInput.plates[0], printTimeMinutes: 0 }] } }) },
+        env,
+      );
+      expect(missingTime.status).toBe(400);
+      expect(await missingTime.text()).toContain('Every plate needs');
+    }
     const recalcResp = await app.request(
       `https://test.cv3dp.local/api/admin/quotes/${quoteId}/recalculate`,
       {
