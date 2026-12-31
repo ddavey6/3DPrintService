@@ -49,6 +49,7 @@ export function TrackOrderPage() {
   const [acceptNote, setAcceptNote] = useState('');
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState("Copy reference");
   const [copiedEmail, setCopiedEmail] = useState(false);
   const [copiedAddress, setCopiedAddress] = useState(false);
 
@@ -402,6 +403,15 @@ export function TrackOrderPage() {
                 <div className="summary-line">
                   <span>Include Quote Reference</span>
                   <strong className="mono">{data.depositInstructions.reference}</strong>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(data.depositInstructions!.reference);
+                      setCopyStatus('Copied');
+                    } catch {
+                      setCopyStatus('Select the reference to copy');
+                    }
+                    setTimeout(() => setCopyStatus('Copy reference'), 2500);
+                  }}>{copyStatus}</button>
                 </div>
               </div>
               <p className="xsmall muted">

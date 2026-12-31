@@ -184,6 +184,14 @@ export function AdminPricingPage() {
     }
   };
 
+  const dirty = Boolean(data && (JSON.stringify(rules) !== JSON.stringify(data.active.rules) || notes.trim()));
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   if (!rules || !data) {
     return error ? <div className="callout callout-danger">{error}</div> : <p className="muted">Loading pricing rules...</p>;
   }
@@ -199,29 +207,33 @@ export function AdminPricingPage() {
         </div>
       </div>
 
-      <nav className="section-jump-pills" aria-label="Pricing sections">
+      <nav onClick={event => {
+        const target = (event.target as HTMLElement).closest('a');
+        if (target?.hash) document.getElementById(target.hash.slice(1))?.setAttribute('open', '');
+      }} className="section-jump-pills" aria-label="Pricing sections">
         <a href="#pricing-promos" className="chip">Promo Codes</a>
         <a href="#pricing-core" className="chip">Core Rates</a>
         <a href="#pricing-deposits" className="chip">Deposits &amp; Taxes</a>
         <a href="#pricing-materials" className="chip">Material Rates</a>
       </nav>
 
-      {message && <div id="pricing-save-msg" className="callout callout-ok small">{message}</div>}
+      {dirty && <div role="status" className="callout callout-warn small">Unsaved changes · <a href="#pricing-save-btn">Go to Save</a></div>}
+      {!dirty && message && <div id="pricing-save-msg" className="callout callout-ok small">{message}</div>}
       {error && <div className="callout callout-danger small">{error}</div>}
 
       <div id="pricing-promos" className="panel stack">
         <div>
           <h2>Promo &amp; Discount Codes</h2>
           <p className="small muted">
-            Create percentage discounts, fixed dollar-off codes, or a <strong>Friends &amp; Family (Near-Cost)</strong> code that charges just above filament cost across all materials.
+            Create percentage discounts, fixed dollar-off codes, or a <strong>Friends &amp; Family</strong> code based on your selling rates. Check the private margin before approval because actual spool costs vary.
           </p>
         </div>
 
         {promoMsg && <div className="callout callout-ok small">{promoMsg}</div>}
         {promoErr && <div className="callout callout-danger small">{promoErr}</div>}
 
-        <div className="panel-subtle stack-sm">
-          <div className="small" style={{ fontWeight: 700 }}>Create New Code</div>
+        <details className="panel-subtle">
+          <summary>Create a discount code</summary>
           <div className="grid-3">
             <div className="field">
               <label htmlFor="promo-new-code">Code *</label>
@@ -241,7 +253,7 @@ export function AdminPricingPage() {
                 value={newType}
                 onChange={(e) => setNewType(e.target.value as PromoDiscountType)}
               >
-                <option value="friends_cost">Friends &amp; Family (Near-Cost)</option>
+                <option value="friends_cost">Friends &amp; Family</option>
                 <option value="percent">Percentage Off (%)</option>
                 <option value="fixed_cents">Fixed Dollar Off ($ CAD)</option>
               </select>
@@ -309,7 +321,7 @@ export function AdminPricingPage() {
                     onChange={(e) => setNewFriendsMatPct(e.target.value)}
                   />
                   <span className="xsmall muted">
-                    25% turns $12/100g PLA into $3.00/100g and scales safely for pricier filaments.
+                    25% turns $12/100g PLA into $3.00/100g.
                   </span>
                 </div>
                 <div className="field">
@@ -383,7 +395,7 @@ export function AdminPricingPage() {
               </button>
             </div>
           </div>
-        </div>
+        </details>
 
         {promoLoading ? (
           <p className="xsmall muted">Loading discount codes...</p>
@@ -397,7 +409,7 @@ export function AdminPricingPage() {
                   ? `${p.discountPercent}% off`
                   : p.discountType === 'fixed_cents'
                     ? `${formatCad(p.discountFixedCents)} off`
-                    : `Friends Near-Cost (${p.friendsMaterialPercent}% material, ${formatCad(p.friendsMachineHourCents)}/hr${p.friendsWaiveMinimum ? ', min waived' : ''})`;
+                    : `Friends & Family (${p.friendsMaterialPercent}% material, ${formatCad(p.friendsMachineHourCents)}/hr${p.friendsWaiveMinimum ? ', min waived' : ''})`;
               return (
                 <div key={p.id} className="panel-subtle row-between" style={{ flexWrap: 'wrap', gap: '10px' }}>
                   <div>
@@ -437,8 +449,8 @@ export function AdminPricingPage() {
         )}
       </div>
 
-      <div id="pricing-core" className="panel stack">
-        <h2>Core Rates &amp; Surcharges (CAD)</h2>
+      <details id="pricing-core" className="panel fold-section"><summary>Core Rates &amp; Surcharges (CAD)</summary><div className="stack">
+
         <div className="grid-3">
           <div className="field">
             <label htmlFor="rate-machine">Machine time ($ / hr)</label>
@@ -512,11 +524,10 @@ export function AdminPricingPage() {
               onChange={(e) => setRules({ ...rules, inventoryReservePercent: Number(e.target.value) || 0 })}
             />
           </div>
-        </div>
-      </div>
+        </div></div></details>
 
-      <div id="pricing-deposits" className="panel stack">
-        <h2>Deposit &amp; BC Tax Settings</h2>
+      <details id="pricing-deposits" className="panel fold-section"><summary>Deposit &amp; BC Tax Settings</summary><div className="stack">
+
         <div className="grid-4">
           <div className="field">
             <label htmlFor="dep-std-pct">Standard deposit (%)</label>
@@ -585,11 +596,10 @@ export function AdminPricingPage() {
             />
             <span>Charge BC PST ({rules.pstRatePercent}%) — non-compounded; check $10k small-seller rules</span>
           </label>
-        </div>
-      </div>
+        </div></div></details>
 
-      <div id="pricing-materials" className="panel stack">
-        <h2>Material Selling Rates (per 100g)</h2>
+      <details id="pricing-materials" className="panel fold-section"><summary>Material Selling Rates (per 100g)</summary><div className="stack">
+
         {rules.materials.map((m, idx) => (
           <div key={m.code} className="pricing-table-row">
             <div>
@@ -630,8 +640,7 @@ export function AdminPricingPage() {
               <span className="small">Active</span>
             </label>
           </div>
-        ))}
-      </div>
+        ))}</div></details>
 
       <div className="panel stack">
         <div className="field">

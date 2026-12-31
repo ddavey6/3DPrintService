@@ -2,6 +2,9 @@
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-31 | Keep plate copies authoritative and defer unsplit multi-material estimates. | The legacy quantity field mirrors the first plate. Each plate retains its own copies and slicer multiplication flag. |
+| 2026-12-31 | Consume codes on successful request creation in a D1 batch. | A final use cannot apply to competing requests. Upload retries reuse the existing quote. |
+| 2026-12-31 | Retain manual expiry cleanup and report unsuccessful deletions. | Avoid scheduling irreversible deletion without a verified storage configuration. Keep Friends & Family as a percentage of selling rates until actual costs are verified. |
 | 2026-12-27 | **Cloudflare Workers + Static Assets + D1 Free** (no Vercel) | Vercel Hobby prohibits commercial use. Cloudflare Free permits small commercial sites (no direct card processing) and hard-stops on free limits without surprise billing. Static SPA avoids hitting the 10 ms CPU/request Worker limit. |
 | 2026-12-27 | **5 TB Google Drive for Stage 3 file storage** (skip Cloudflare R2) | Owner already has Google AI Pro (5 TB) and wants zero risk of automated R2 billing on the card attached to their account for `Davey Family Homeschool`. |
 | 2026-12-27 | **Start on free `*.workers.dev` / `*.pages.dev`** | Keeps launch cost at $0. `PUBLIC_BASE_URL` config allows swapping to a custom `.ca` domain in ~5 minutes later with zero code changes. |

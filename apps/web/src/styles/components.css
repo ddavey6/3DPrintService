@@ -2270,3 +2270,46 @@
 .section-jump-pills a {
   text-decoration: none;
 }
+
+.fold-section, #estimate-summary { scroll-margin-top: calc(var(--header-height) + 72px); }
+.fold-section > summary, .panel-subtle > summary {
+  cursor: pointer;
+  font-weight: 700;
+  min-height: 44px;
+  line-height: 1.5;
+  padding-block: 10px;
+}
+.fold-section[open] > summary { margin-bottom: 12px; }
+.mobile-estimate { display: none; }
+@media (max-width: 760px) {
+  .mobile-estimate {
+    display: flex;
+    position: sticky;
+    top: var(--header-height);
+    z-index: 6;
+    background: #075c60;
+    color: white;
+    padding: 12px;
+    gap: 6px;
+    border-radius: 12px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    font-size: .82rem;
+    text-decoration: none;
+  }
+  .mobile-estimate:hover { color: white; }
+}
+.catalogue-price-label { display: none; }
+@media (max-width: 640px) {
+  .catalogue-table.data-table, .catalogue-table tbody { display: block; min-width: 0; width: 100%; }
+  .catalogue-table thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .catalogue-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 12px 0; border-bottom: 1px solid currentColor; }
+  .catalogue-table.data-table td { min-width: 0; padding: 5px; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .catalogue-table td:first-child, .catalogue-table td:nth-child(2) { grid-column: 1 / -1; }
+  .catalogue-table td:last-child { grid-column: 2; grid-row: 3 / 5; align-self: center; }
+  .catalogue-price-label { display: inline; }
+}
+@media (min-width: 760px) {
+  .filament-row.quote-material { grid-template-columns: 1fr 1.5fr auto; }
+}
+.quote-material + .stack-sm .chip { white-space: normal; }

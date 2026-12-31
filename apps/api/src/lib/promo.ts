@@ -159,20 +159,3 @@ export async function resolvePromoCodeForAdmin(
   if (!row) return null;
   return rowToPromoSnapshot(row);
 }
-
-export async function incrementPromoUsage(db: D1Database, promoId: number): Promise<boolean> {
-  const nowIso = new Date().toISOString();
-  const res = await db
-    .prepare(
-      `UPDATE promo_codes
-       SET times_used = times_used + 1,
-           updated_at = ?1
-       WHERE id = ?2
-         AND is_active = 1
-         AND (max_uses IS NULL OR times_used < max_uses)
-         AND (expires_at IS NULL OR expires_at > ?1)`,
-    )
-    .bind(nowIso, promoId)
-    .run();
-  return Number(res.meta?.changes ?? 0) > 0;
-}

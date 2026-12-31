@@ -1,7 +1,14 @@
 # Implementation Status
 
-**Last Updated:** 2026-12-29 (Stages 0–7 + ChatGPT Audit Remediation `P0`/`P1`/`P2` + UX Polish complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
+**Last Updated:** 2026-12-31 (Stages 0–7 + ChatGPT Audit Remediation `P0`/`P1`/`P2` + UX Polish complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
 **Active Stage:** Staging Live & Audit-Hardened — Ready for real spool import, live Bambu Studio file/screenshot calibration, optional Turnstile + Brevo/`ntfy` live secrets, optional Stage 5 LAN Bambu Lab probe, and Production launch approval
+
+## December 31 follow-up (source changes only)
+
+- Direct requests with multiple material rows need owner review unless the calculator supplies per-line weights. Imported plate counts and materials are locked on the request form. Clear the calculation to edit manually.
+- Promo use and quote insertion share a D1 transaction. No migration required.
+- Run Settings → Backup & Security → Purge Expired Customer Files manually. Each batch checks up to 25 uploads aged 30 days or more. Check the remaining count and retry storage failures. No scheduler is assumed.
+- Mobile quote, estimate, catalogue, dashboard, tracking, pricing and settings updates require staging verification before launch. No deployment or hardware validation implied.
 
 ## Completed
 

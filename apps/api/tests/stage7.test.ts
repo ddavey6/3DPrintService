@@ -398,6 +398,12 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
     await env.DB.prepare('UPDATE quote_files SET expires_at = ?1 WHERE id = ?2')
       .bind('2020-01-01T00:00:00.000Z', uploadedFile.id)
       .run();
+    // A provider mismatch must leave the original record retryable.
+    await env.DB.prepare("UPDATE quote_files SET storage_provider='google_drive' WHERE id=?1").bind(uploadedFile.id).run();
+    const unavailable = await app.request('http://127.0.0.1:8787/api/admin/files/cleanup-expired',
+      { method: 'POST', headers: { Cookie: cookie } }, env);
+    expect(await unavailable.json()).toMatchObject({ deletedCount: 0, failedCount: 1, remainingCount: 1 });
+    await env.DB.prepare("UPDATE quote_files SET storage_provider='local_d1' WHERE id=?1").bind(uploadedFile.id).run();
     const cleanupRes = await app.request(
       'http://127.0.0.1:8787/api/admin/files/cleanup-expired',
       { method: 'POST', headers: { Cookie: cookie } },

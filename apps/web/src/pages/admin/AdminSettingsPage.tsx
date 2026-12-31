@@ -11,6 +11,7 @@ import { usePublicConfig } from '../../context/ConfigContext.tsx';
 export function AdminSettingsPage() {
   const { refreshConfig } = usePublicConfig();
   const [settings, setSettings] = useState<BusinessSettings | null>(null);
+  const [savedSettings, setSavedSettings] = useState<BusinessSettings | null>(null);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export function AdminSettingsPage() {
   useEffect(() => {
     api
       .getSettings()
-      .then((res) => setSettings(res.settings))
+      .then((res) => { setSettings(res.settings); setSavedSettings(res.settings); })
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load settings.'));
     void loadSecurityStatus();
   }, []);
@@ -53,6 +54,7 @@ export function AdminSettingsPage() {
     try {
       const res = await api.saveSettings(settings);
       setSettings(res.settings);
+      setSavedSettings(res.settings);
       await refreshConfig();
       setMessage('Business settings saved.');
     } catch (err) {
@@ -115,7 +117,8 @@ export function AdminSettingsPage() {
     setBackupErr(null);
     try {
       const res = await api.cleanupExpiredFiles();
-      setBackupMsg(`Expired file retention check complete — purged ${res.deletedCount} file(s).`);
+      setBackupMsg(`Expired file retention check complete — purged ${res.deletedCount} file(s). ${res.remainingCount} remaining.`);
+      if (res.failedCount) setBackupErr(`${res.failedCount} deletion(s) could not be confirmed. Check storage and retry.`);
       await loadSecurityStatus();
     } catch (err) {
       setBackupErr(err instanceof Error ? err.message : 'Failed to purge expired files.');
@@ -151,6 +154,14 @@ export function AdminSettingsPage() {
     }
   };
 
+  const dirty = JSON.stringify(settings) !== JSON.stringify(savedSettings);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+
   if (!settings) {
     return error ? <div className="callout callout-danger">{error}</div> : <p className="muted">Loading settings...</p>;
   }
@@ -162,7 +173,10 @@ export function AdminSettingsPage() {
         <p className="small muted">Configure brand details, private pickup address, Interac e-Transfer instructions, and policies.</p>
       </div>
 
-      <nav className="section-jump-pills" aria-label="Settings sections">
+      <nav onClick={event => {
+        const target = (event.target as HTMLElement).closest('a');
+        if (target?.hash) document.getElementById(target.hash.slice(1))?.setAttribute('open', '');
+      }} className="section-jump-pills" aria-label="Settings sections">
         <a href="#settings-brand" className="chip">Brand &amp; Contact</a>
         <a href="#settings-private" className="chip">Private Details</a>
         <a href="#settings-policies" className="chip">Policies</a>
@@ -171,7 +185,8 @@ export function AdminSettingsPage() {
         <a href="#backup-security-panel" className="chip">Backup &amp; Security</a>
       </nav>
 
-      {message && <div className="callout callout-ok small">{message}</div>}
+      {dirty && <div role="status" className="callout callout-warn small">Unsaved changes · <a href="#settings-save-btn">Go to Save</a></div>}
+      {!dirty && message && <div className="callout callout-ok small">{message}</div>}
       {error && <div className="callout callout-danger small">{error}</div>}
 
       <div id="settings-brand" className="panel stack">
@@ -242,8 +257,8 @@ export function AdminSettingsPage() {
         </div>
       </div>
 
-      <div id="settings-private" className="panel stack">
-        <h2>Private Owner-Only Details</h2>
+      <details id="settings-private" className="panel fold-section"><summary>Private Owner-Only Details</summary><div className="stack">
+
         <div className="callout callout-warn xsmall">
           These fields are <strong>never</strong> returned by the public API (<code>/api/public/config</code>).
         </div>
@@ -276,11 +291,10 @@ export function AdminSettingsPage() {
               setSettings({ ...settings, eTransferInstructionsTemplate: e.target.value })
             }
           />
-        </div>
-      </div>
+        </div></div></details>
 
-      <div id="settings-policies" className="panel stack">
-        <h2>Customer Policies</h2>
+      <details id="settings-policies" className="panel fold-section"><summary>Customer Policies</summary><div className="stack">
+
         {settings.policies.map((pol, idx) => (
           <div key={pol.slug} className="field" style={{ paddingTop: idx > 0 ? '12px' : 0, borderTop: idx > 0 ? '1px solid var(--color-border)' : 'none' }}>
             <label htmlFor={`pol-${pol.slug}`}>{pol.title}</label>
@@ -296,13 +310,12 @@ export function AdminSettingsPage() {
               }}
             />
           </div>
-        ))}
-      </div>
+        ))}</div></details>
 
       {settings.notifications && (
-        <div className="panel stack" id="notifications-settings-card">
+        <details id="notifications-settings-card" className="panel fold-section"><summary>Notifications &amp; Email Templates</summary><div className="stack">
           <div className="row-between" style={{ flexWrap: 'wrap', gap: '8px' }}>
-            <h2>Notifications &amp; Email Templates</h2>
+
             <Link to="/admin/notifications" className="small">
               Test &amp; View Logs →
             </Link>
@@ -422,14 +435,13 @@ export function AdminSettingsPage() {
                 </div>
               </div>
             ))}
-          </div>
-        </div>
+          </div></div></details>
       )}
 
       {settings.finance && (
-        <div id="finance-settings-panel" className="panel stack">
+        <details id="finance-settings-panel" className="panel fold-section"><summary>Financial &amp; Operating Cost Defaults (Owner-Only)</summary><div className="stack">
           <div>
-            <h2>Financial &amp; Operating Cost Defaults (Owner-Only)</h2>
+
             <p className="xsmall muted">
               These rates power internal profitability estimates and tax-threshold alerts only. They are never returned to public pages or customers.
             </p>
@@ -597,8 +609,7 @@ export function AdminSettingsPage() {
                 }
               />
             </div>
-          </div>
-        </div>
+          </div></div></details>
       )}
 
       <div>

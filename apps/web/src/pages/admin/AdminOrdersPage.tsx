@@ -58,7 +58,7 @@ function getPaymentBadgeClass(state: string): string {
 
 export function AdminOrdersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [view, setView] = useState('active');
+  const [view, setView] = useState(() => ORDER_VIEWS.find(v => v.key === searchParams.get('view'))?.key ?? 'active');
   const [search, setSearch] = useState('');
   const [ordersData, setOrdersData] = useState<AdminOrdersResponse | null>(null);
   const [printers, setPrinters] = useState<AdminPrinterInfo[]>([]);

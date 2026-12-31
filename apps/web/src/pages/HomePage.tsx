@@ -68,7 +68,7 @@ export function HomePage() {
 
             <aside className="hero-specs" aria-label="Quick pricing and studio rates">
               <div className="row-between">
-                <span className="small" style={{ fontWeight: 700 }}>Straightforward CAD Pricing</span>
+                <span className="small" style={{ fontWeight: 700 }}>Prices in Canadian dollars</span>
                 <span className="badge badge-sky">No hidden fees</span>
               </div>
               <div className="hero-rate-grid">
@@ -93,7 +93,7 @@ export function HomePage() {
                 <div className="hero-rate-item">
                   <span className="hero-rate-label">Deposit</span>
                   <span className="hero-rate-value">
-                    {pricing.rules.standardDepositPercent}% or {formatCad(pricing.rules.standardDepositMinCents)}
+                    {pricing.rules.standardDepositPercent}% · minimum {formatCad(pricing.rules.standardDepositMinCents)}
                   </span>
                 </div>
                 <div className="hero-rate-item">
@@ -118,7 +118,7 @@ export function HomePage() {
         <div className="section-header">
           <h2>How It Works</h2>
           <p className="muted">
-            No customer account required. Pick a model, get a clear CAD quote, send an e-Transfer deposit, and pick up in Courtenay.
+            No customer account required. Pick a model, get a clear quote, send an e-Transfer deposit, and pick up in Courtenay.
           </p>
         </div>
 

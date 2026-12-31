@@ -41,7 +41,7 @@ export function AdminQuotesPage() {
   const [quotes, setQuotes] = useState<AdminQuoteListItem[]>([]);
   const [catalogueProducts, setCatalogueProducts] = useState<AdminCatalogueProduct[]>([]);
   const [printers, setPrinters] = useState<AdminPrinterInfo[]>([]);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => FILTER_CHIPS.find(c => c.value === searchParams.get('status'))?.value ?? '');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

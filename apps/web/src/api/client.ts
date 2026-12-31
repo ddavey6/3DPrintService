@@ -1264,7 +1264,7 @@ export const api = {
       method: 'DELETE',
     }),
   cleanupExpiredFiles: () =>
-    apiRequest<{ ok: boolean; deletedCount: number }>('/api/admin/files/cleanup-expired', {
+    apiRequest<{ ok: boolean; deletedCount: number; failedCount: number; remainingCount: number }>('/api/admin/files/cleanup-expired', {
       method: 'POST',
     }),
   recalculateQuote: (

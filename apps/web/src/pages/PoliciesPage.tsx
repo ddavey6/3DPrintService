@@ -41,7 +41,7 @@ export function PoliciesPage() {
           </div>
           <div className="panel-subtle stack-sm" style={{ gap: '4px' }}>
             <strong className="small">Private Files</strong>
-            <span className="xsmall muted">Uploaded models stay private and are automatically purged after the retention window.</span>
+            <span className="xsmall muted">Uploaded models stay private. After 30 days they are eligible for manual removal by the studio.</span>
           </div>
         </div>
       </section>
