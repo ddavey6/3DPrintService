@@ -99,7 +99,7 @@ export function mapBambuTrayMaterialToCode(trayType: string, subBrands = ''): st
   if (type === 'PLA' || combined.includes('PLA')) {
     if (combined.includes('CF')) return 'PLA_CF';
     if (combined.includes('MATTE')) return 'PLA_MATTE';
-    if (combined.includes('SILK')) return 'PLA_SILK';
+    if (combined.includes('SILK') || combined.includes('METAL') || combined.includes('GALAXY')) return 'PLA_SILK';
     return 'PLA_BASIC';
   }
   if (type === 'PETG' || combined.includes('PETG')) {

@@ -237,4 +237,11 @@ describe('bambu-sync core normalizer & safety guards', () => {
       }),
     ).toThrow(/Read-only safety guard/);
   });
+
+  it('maps PLA Metal and PLA Galaxy sub-brands to PLA_SILK specialty tier', () => {
+    expect(mapBambuTrayMaterialToCode('PLA', 'PLA Metal')).toBe('PLA_SILK');
+    expect(mapBambuTrayMaterialToCode('PLA', 'PLA Galaxy')).toBe('PLA_SILK');
+    expect(mapBambuTrayMaterialToCode('PLA', 'PLA Silk+')).toBe('PLA_SILK');
+    expect(mapBambuTrayMaterialToCode('PLA', 'PLA Basic')).toBe('PLA_BASIC');
+  });
 });
