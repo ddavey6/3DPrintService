@@ -95,7 +95,7 @@ const SPECIALTY_SUB_BRAND_KEYWORDS = [
   'pure',
   'sparkle',
   'galaxy',
-  'metallic',
+  'metal',
   'marble',
   'glow',
   'translucent',
