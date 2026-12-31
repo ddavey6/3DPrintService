@@ -37,6 +37,7 @@ import {
 } from '../lib/notifications.ts';
 import { getBusinessSettings, writeAuditLog } from '../lib/seed.ts';
 import { matchExactCatalogueProduct } from '../lib/stock-matching.ts';
+import { base64UrlDecode, isValidPushEndpoint } from '../lib/web-push.ts';
 
 export const orderRoutes = new Hono<HonoEnv>();
 
@@ -1528,7 +1529,7 @@ orderRoutes.get('/payments', async (c) => {
 });
 
 orderRoutes.get('/notifications', async (c) => {
-  const [providerStatus, logsRes] = await Promise.all([
+  const [providerStatus, logsRes, devicesRes] = await Promise.all([
     getNotificationProviderStatus(c.env, c.env.DB),
     c.env.DB.prepare(
       `SELECT n.id, n.quote_id, q.quote_number, n.channel, n.recipient_role,
@@ -1539,10 +1540,35 @@ orderRoutes.get('/notifications', async (c) => {
        ORDER BY n.created_at DESC, n.id DESC
        LIMIT 100`,
     ).all<Record<string, unknown>>(),
+    c.env.DB.prepare(
+      `SELECT id, endpoint, device_label, is_active, last_success_at, last_error, created_at, updated_at
+       FROM admin_push_subscriptions
+       WHERE is_active = 1
+       ORDER BY updated_at DESC, id DESC
+       LIMIT 25`,
+    )
+      .all<Record<string, unknown>>()
+      .catch(() => ({ results: [] as Record<string, unknown>[] })),
   ]);
 
   return c.json({
     providers: providerStatus,
+    pushDevices: (devicesRes.results ?? []).map((d) => {
+      let endpointHost = '';
+      try {
+        endpointHost = new URL(String(d.endpoint ?? '')).hostname;
+      } catch {
+        endpointHost = 'unknown';
+      }
+      return {
+        id: Number(d.id),
+        deviceLabel: String(d.device_label || endpointHost || 'Subscribed Device'),
+        endpointHost,
+        lastSuccessAt: d.last_success_at ? String(d.last_success_at) : null,
+        lastError: String(d.last_error ?? ''),
+        createdAt: String(d.created_at),
+      };
+    }),
     logs: (logsRes.results ?? []).map((l) => ({
       id: Number(l.id),
       quoteId: l.quote_id === null ? null : Number(l.quote_id),
@@ -1559,6 +1585,140 @@ orderRoutes.get('/notifications', async (c) => {
       createdAt: String(l.created_at),
     })),
   });
+});
+
+orderRoutes.post('/notifications/push-subscriptions', async (c) => {
+  const adminUser = c.get('adminUser')!;
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+  const body = rawBody as {
+    endpoint?: unknown;
+    keys?: { p256dh?: unknown; auth?: unknown };
+    deviceLabel?: unknown;
+  };
+  const endpoint = typeof body?.endpoint === 'string' ? body.endpoint.trim() : '';
+  const p256dh = typeof body?.keys?.p256dh === 'string' ? body.keys.p256dh.trim() : '';
+  const auth = typeof body?.keys?.auth === 'string' ? body.keys.auth.trim() : '';
+  const deviceLabel =
+    typeof body?.deviceLabel === 'string' ? body.deviceLabel.trim().slice(0, 120) : '';
+
+  if (!endpoint || endpoint.length > 2000 || !isValidPushEndpoint(endpoint)) {
+    return c.json({ error: 'A valid public HTTPS push endpoint is required.' }, 400);
+  }
+  try {
+    const pubBytes = base64UrlDecode(p256dh);
+    const authBytes = base64UrlDecode(auth);
+    if (pubBytes.length !== 65 || pubBytes[0] !== 0x04 || authBytes.length !== 16) {
+      return c.json({ error: 'Invalid Web Push encryption keys (p256dh/auth).' }, 400);
+    }
+  } catch {
+    return c.json({ error: 'Invalid Web Push encryption keys (base64url decode failed).' }, 400);
+  }
+
+  const ua = (c.req.header('user-agent') ?? '').slice(0, 240);
+  const label =
+    deviceLabel ||
+    (/iPhone/i.test(ua)
+      ? 'iPhone'
+      : /iPad/i.test(ua)
+        ? 'iPad'
+        : /Android/i.test(ua)
+          ? 'Android Device'
+          : /Windows/i.test(ua)
+            ? 'Windows Browser'
+            : /Macintosh|Mac OS/i.test(ua)
+              ? 'Mac Browser'
+              : 'Web Browser');
+  const nowIso = new Date().toISOString();
+
+  await c.env.DB.prepare(
+    `INSERT INTO admin_push_subscriptions (
+       admin_user_id, endpoint, p256dh, auth, device_label, user_agent,
+       is_active, last_error, created_at, updated_at
+     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, '', ?7, ?7)
+     ON CONFLICT(endpoint) DO UPDATE SET
+       admin_user_id = excluded.admin_user_id,
+       p256dh = excluded.p256dh,
+       auth = excluded.auth,
+       device_label = excluded.device_label,
+       user_agent = excluded.user_agent,
+       is_active = 1,
+       last_error = '',
+       updated_at = excluded.updated_at`,
+  )
+    .bind(adminUser.id, endpoint, p256dh, auth, label, ua, nowIso)
+    .run();
+
+  const row = await c.env.DB.prepare('SELECT id FROM admin_push_subscriptions WHERE endpoint = ?1')
+    .bind(endpoint)
+    .first<{ id: number }>();
+
+  await writeAuditLog(c.env.DB, {
+    actorType: 'admin',
+    actorId: adminUser.id,
+    action: 'web_push_subscribed',
+    entityType: 'push_subscription',
+    entityId: String(row?.id ?? ''),
+    details: { deviceLabel: label, endpointHost: new URL(endpoint).hostname },
+  });
+
+  return c.json({ ok: true, id: Number(row?.id ?? 0), deviceLabel: label }, 201);
+});
+
+orderRoutes.post('/notifications/push-subscriptions/unsubscribe', async (c) => {
+  const adminUser = c.get('adminUser')!;
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+  const endpoint =
+    typeof (rawBody as { endpoint?: unknown })?.endpoint === 'string'
+      ? (rawBody as { endpoint: string }).endpoint.trim()
+      : '';
+  if (!endpoint) {
+    return c.json({ error: 'Endpoint is required.' }, 400);
+  }
+  await c.env.DB.prepare('DELETE FROM admin_push_subscriptions WHERE endpoint = ?1')
+    .bind(endpoint)
+    .run();
+  await writeAuditLog(c.env.DB, {
+    actorType: 'admin',
+    actorId: adminUser.id,
+    action: 'web_push_unsubscribed',
+    entityType: 'push_subscription',
+    entityId: 'endpoint',
+    details: {},
+  });
+  return c.json({ ok: true });
+});
+
+orderRoutes.delete('/notifications/push-subscriptions/:id', async (c) => {
+  const adminUser = c.get('adminUser')!;
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id) || id <= 0) {
+    return c.json({ error: 'Invalid subscription ID.' }, 400);
+  }
+  const res = await c.env.DB.prepare('DELETE FROM admin_push_subscriptions WHERE id = ?1')
+    .bind(id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) {
+    return c.json({ error: 'Push device not found.' }, 404);
+  }
+  await writeAuditLog(c.env.DB, {
+    actorType: 'admin',
+    actorId: adminUser.id,
+    action: 'web_push_deleted',
+    entityType: 'push_subscription',
+    entityId: String(id),
+    details: {},
+  });
+  return c.json({ ok: true });
 });
 
 orderRoutes.post('/notifications/test', async (c) => {
@@ -1607,9 +1767,9 @@ orderRoutes.post('/notifications/test', async (c) => {
       },
     }, {
       eventType: 'test_notification',
-      title: 'CV3DP Test Push',
-      message: 'Your iPhone ntfy push alert channel is wired up!',
-      priority: 'default',
+      title: 'Comox Valley 3D Printing',
+      message: 'Test push notification — your device alerts are live!',
+      priority: 'high',
       tags: ['white_check_mark'],
       adminPath: '/admin/notifications',
       force: true,

@@ -21,6 +21,9 @@ export interface Env {
   NTFY_SERVER_URL?: string;
   NTFY_TOPIC?: string;
   NTFY_AUTH_TOKEN?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
 }
 
 export interface AdminUserContext {
