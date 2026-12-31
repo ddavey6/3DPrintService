@@ -61,6 +61,17 @@ describe('CV3DP Stage 2 Inventory, Catalogue & Atomic Reservation API tests', ()
     expect(pub.items[0]?.purchaseCostCadCents).toBeUndefined();
     expect(pub.items[0]?.rfidUid).toBeUndefined();
     expect(pub.items[0]?.spoolCode).toBeUndefined();
+
+    // Internal support filaments and PVA stay in admin catalogue but are hidden from customers
+    expect(cat.products.some((p) => p.colourName.toLowerCase().includes('support'))).toBe(true);
+    const pubAllRes = await app.request('http://127.0.0.1:8787/api/public/catalogue', {}, env);
+    expect(pubAllRes.status).toBe(200);
+    const pubAll = (await pubAllRes.json()) as {
+      items: Array<{ colourName: string; productName: string; materialType: string }>;
+    };
+    expect(pubAll.items.some((i) => i.colourName.toLowerCase().includes('support'))).toBe(false);
+    expect(pubAll.items.some((i) => i.productName.toLowerCase().includes('support'))).toBe(false);
+    expect(pubAll.items.some((i) => i.materialType.toUpperCase() === 'PVA')).toBe(false);
   });
 
   it('tracks multiple physical spools independently, supports scale/percent/personal print adjustments, and blocks stale AMS overwrites', async () => {

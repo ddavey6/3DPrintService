@@ -154,6 +154,9 @@ publicRoutes.get('/catalogue', async (c) => {
        FROM filament_products p
        LEFT JOIN spools s ON s.product_id = p.id AND s.status = 'active'
        WHERE p.is_active = 1
+         AND LOWER(p.colour_name) NOT LIKE '%support%'
+         AND LOWER(p.product_name) NOT LIKE '%support%'
+         AND UPPER(p.material_type) != 'PVA'
        GROUP BY p.id
        ORDER BY (COALESCE(SUM(CASE WHEN s.status = 'active' THEN s.remaining_g - s.reserved_g ELSE 0 END), 0) > 0) DESC,
                 p.material_code ASC, p.manufacturer ASC, p.colour_name ASC`,
