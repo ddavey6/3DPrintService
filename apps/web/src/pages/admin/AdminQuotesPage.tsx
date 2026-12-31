@@ -410,6 +410,7 @@ export function AdminQuotesPage() {
 
               {/* Quote Workbench (Stage 3) */}
               <QuoteWorkbench
+                key={detail.quote.id}
                 detail={detail}
                 catalogueProducts={catalogueProducts}
                 printers={printers}

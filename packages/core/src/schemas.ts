@@ -392,6 +392,7 @@ export const adminQuoteBreakdownToggleSchema = z.object({
 });
 
 export const publicQuoteAcceptSchema = z.object({
+  approvedAt: z.string().datetime(),
   acceptedTerms: z.literal(true, {
     errorMap: () => ({ message: 'Please confirm acceptance of the reviewed quote and deposit policy.' }),
   }),

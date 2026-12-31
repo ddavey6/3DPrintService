@@ -269,7 +269,7 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
         await app.request('http://127.0.0.1:8787/api/admin/quotes', { headers: { Cookie: cookie } }, env)
       ).json()) as { quotes: Array<{ id: number; customerName: string }> };
       const id = list.quotes.find((q) => q.customerName === name)!.id;
-      await app.request(
+      const approval = await app.request(
         `http://127.0.0.1:8787/api/admin/quotes/${id}/approve`,
         {
           method: 'POST',
@@ -291,7 +291,7 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
       );
       await app.request(
         `http://127.0.0.1:8787/api/public/quotes/${trackingToken}/accept`,
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acceptedTerms: true }) },
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acceptedTerms: true, approvedAt: (await approval.json() as { approvedAt: string }).approvedAt }) },
         env,
       );
       return id;
@@ -418,7 +418,7 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
     expect(chunks?.c).toBe(0);
 
     // Approve -> accept -> deposit -> ready_for_pickup -> uncollected -> partial refund -> full refund -> refunded
-    await app.request(
+    const approval = await app.request(
       `http://127.0.0.1:8787/api/admin/quotes/${qId}/approve`,
       {
         method: 'POST',
@@ -439,7 +439,7 @@ describe('CV3DP Stage 7 — security hardening, concurrency, retention & backup 
     );
     await app.request(
       `http://127.0.0.1:8787/api/public/quotes/${trackingToken}/accept`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acceptedTerms: true }) },
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acceptedTerms: true, approvedAt: (await approval.json() as { approvedAt: string }).approvedAt }) },
       env,
     );
     await app.request(

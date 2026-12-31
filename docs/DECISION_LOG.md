@@ -2,6 +2,7 @@
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-31 | Require the displayed approval timestamp for acceptance and use conditional database updates. | Only one acceptance can win. An administrator preview must leave the sent quote intact until reapproval. |
 | 2026-12-31 | Keep plate copies authoritative and defer unsplit multi-material estimates. | The legacy quantity field mirrors the first plate. Each plate retains its own copies and slicer multiplication flag. |
 | 2026-12-31 | Consume codes on successful request creation in a D1 batch. | A final use cannot apply to competing requests. Upload retries reuse the existing quote. |
 | 2026-12-31 | Retain manual expiry cleanup and report unsuccessful deletions. | Avoid scheduling irreversible deletion without a verified storage configuration. Keep Friends & Family as a percentage of selling rates until actual costs are verified. |

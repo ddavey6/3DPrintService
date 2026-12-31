@@ -138,6 +138,7 @@ export function EstimatePage() {
     try {
       const res = await api.validatePromoCode(cleaned);
       if (res.valid) {
+        clearServerVerification();
         setAppliedPromo({ code: res.code, summary: res.summary });
         setPromoInput(res.code);
       } else {
@@ -153,6 +154,7 @@ export function EstimatePage() {
   };
 
   const handleRemovePromo = () => {
+    clearServerVerification();
     setAppliedPromo(null);
     setPromoInput('');
     setPromoStatusError(null);

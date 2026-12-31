@@ -218,6 +218,15 @@ describe('CV3DP Stage 3 API — uploads, workbench, approval & Google Drive adap
           body: JSON.stringify({ input: { plates: [{ ...underpricedInput.plates[0], printTimeMinutes: 0 }] } }) },
         env,
       );
+      for (const extra of [{ materialCode: 'PLA_BASIC', totalGrams: 0 }, { materialCode: 'UNLISTED', totalGrams: 20 }]) {
+        const plate = underpricedInput.plates[0]!;
+        const invalid = await app.request(
+          `https://test.cv3dp.local/api/admin/quotes/${quoteId}/${action}`,
+          { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+            body: JSON.stringify({ input: { plates: [{ ...plate, filaments: [...plate.filaments, extra] }] } }) }, env,
+        );
+        expect(invalid.status).toBe(400);
+      }
       expect(missingTime.status).toBe(400);
       expect(await missingTime.text()).toContain('Every plate needs');
     }
@@ -268,7 +277,7 @@ describe('CV3DP Stage 3 API — uploads, workbench, approval & Google Drive adap
       env,
     );
     expect(approveResp.status).toBe(200);
-    const approvedJson = (await approveResp.json()) as { approvedQuote: { grandTotalCents: number; depositCents: number } };
+    const approvedJson = (await approveResp.json()) as { approvedAt: string; approvedQuote: { grandTotalCents: number; depositCents: number } };
 
     // 11. Bump global pricing v2 and verify locked quote total did NOT change
     const pricingRes = (await (
@@ -290,21 +299,32 @@ describe('CV3DP Stage 3 API — uploads, workbench, approval & Google Drive adap
     ).toBe(201);
 
     // 12. Customer accepts quote → awaiting_deposit + Interac instructions, NO private pickup address leaked
-    const acceptResp = await app.request(
+    const accept = (approvedAt = approvedJson.approvedAt) => app.request(
       `https://test.cv3dp.local/api/public/quotes/${created.trackingToken}/accept`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acceptedTerms: true, customerNote: 'Looks great!' }),
+        body: JSON.stringify({ acceptedTerms: true, approvedAt, customerNote: 'Looks great!' }),
       },
       env,
     );
-    expect(acceptResp.status).toBe(200);
+    expect((await accept('2020-01-01T00:00:00.000Z')).status).toBe(409);
+    const attempts = await Promise.all([accept(), accept()]);
+    expect(attempts.map(r => r.status).sort()).toEqual([200, 409]);
+    const acceptResp = attempts.find(r => r.status === 200)!;
+    const locked = await app.request(
+      `https://test.cv3dp.local/api/admin/quotes/${quoteId}/recalculate`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+        body: JSON.stringify({ input: underpricedInput }) }, env,
+    );
+    expect(locked.status).toBe(409);
     const accepted = (await acceptResp.json()) as {
       status: string;
       approvedQuote: { grandTotalCents: number };
       depositInstructions: { interacEmail: string; depositCents: number; reference: string };
     };
+    expect(accepted).toMatchObject({ approvedQuote: { inventoryReserveByMaterial: [], filamentLines: [] } });
+    expect(JSON.stringify(accepted)).not.toContain('ipHash');
     expect(accepted.status).toBe('awaiting_deposit');
     expect(accepted.approvedQuote.grandTotalCents).toBe(approvedJson.approvedQuote.grandTotalCents);
     expect(accepted.depositInstructions.depositCents).toBe(approvedJson.approvedQuote.depositCents);

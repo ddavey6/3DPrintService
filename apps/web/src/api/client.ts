@@ -1238,7 +1238,7 @@ export const api = {
     }
     return data as { file: QuoteFileSummary };
   },
-  acceptQuote: (trackingToken: string, body: { acceptedTerms: true; customerNote?: string }) =>
+  acceptQuote: (trackingToken: string, body: { approvedAt: string; acceptedTerms: true; customerNote?: string }) =>
     apiRequest<{
       ok: boolean;
       status: OrderStatus;

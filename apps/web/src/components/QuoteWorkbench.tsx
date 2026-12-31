@@ -268,9 +268,6 @@ export function QuoteWorkbench({
   const [calcResult, setCalcResult] = useState<QuoteCalculationResult | null>(
     detail.quote.approvedQuote ?? detail.quote.estimate,
   );
-  const [detectedStockStatus, setDetectedStockStatus] = useState<
-    'in_stock' | 'insufficient_stock' | 'special_order'
-  >(detail.quote.reviewedInput?.input.stockStatus ?? 'in_stock');
   const [estimatedProfitability, setEstimatedProfitability] =
     useState<EstimatedJobProfitabilityResult | null>(detail.estimatedProfitability ?? null);
   const [importReview, setImportReview] = useState<{
@@ -300,41 +297,14 @@ export function QuoteWorkbench({
   const [wbMessage, setWbMessage] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
 
-  // Re-initialize only when switching to a different quote ID
-  useEffect(() => {
-    const init = buildInitialState(detail);
-    setPlates(init.plates);
-    setCadHours(init.cadHours);
-    setFinishingHours(init.finishingHours);
-    setIsRush(init.isRush);
-    setDiscountPercent(init.discountPercent);
-    setDiscountFixedDollars(init.discountFixedDollars);
-    setManualAdjustmentDollars(init.manualAdjustmentDollars);
-    setManualAdjustmentReason(init.manualAdjustmentReason);
-    setSpecialOrders(init.specialOrders);
-    setAssignedPrinterId(init.assignedPrinterId);
-    setSelectedPromoCode(detail.quote.promoCode ?? '');
-    setCalcResult(detail.quote.approvedQuote ?? detail.quote.estimate);
-    setDetectedStockStatus(detail.quote.reviewedInput?.input.stockStatus ?? 'in_stock');
-    setEstimatedProfitability(detail.estimatedProfitability ?? null);
-    setImportReview(null);
-    setImportConfirmed(false);
-    setPublicNote(detail.quote.approvedQuote?.publicNote ?? '');
-    setShowFilamentBreakdown(Boolean(detail.quote.approvedQuote?.showFilamentBreakdown));
-    setCopiedBreakdown(false);
-    setInventoryChecks([]);
-    setPrinterCompat([]);
-    setSlicerNotice(null);
-    setPendingImportMeta(null);
-    setOcrPreviewUrl(null);
-    setOcrConfidence(null);
-    setOcrRawText(null);
-    setOcrWarnings([]);
-    setWbError(null);
-    setWbMessage(null);
-    setAllowOverride(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail.quote.id]);
+  // AdminQuotesPage remounts the workbench when switching quotes.
+  const signature = JSON.stringify([plates, specialOrders, cadHours, finishingHours, isRush,
+    discountPercent, discountFixedDollars, manualAdjustmentDollars, manualAdjustmentReason,
+    assignedPrinterId, selectedPromoCode]);
+  const [pricedSignature, setPricedSignature] = useState(signature);
+  const editable = ['quote_requested', 'awaiting_review', 'awaiting_slicing', 'quote_prepared',
+    'quote_sent', 'awaiting_customer_acceptance'].includes(detail.quote.status);
+  const preview = ['quote_sent', 'awaiting_customer_acceptance'].includes(detail.quote.status);
 
   const allocKey = () => {
     const k = nextKey;
@@ -700,7 +670,7 @@ export function QuoteWorkbench({
         discountFixedCents: dollarsToCents(discountFixedDollars),
         manualAdjustmentCents: signedDollarsToCents(manualAdjustmentDollars),
         manualAdjustmentReason: manualAdjustmentReason.trim(),
-        stockStatus: mappedSpecialOrders.length > 0 ? 'special_order' : detectedStockStatus,
+        stockStatus: mappedSpecialOrders.length > 0 ? 'special_order' : 'in_stock',
         classification: 'reviewed_quote',
       },
       filamentProductIds,
@@ -722,14 +692,14 @@ export function QuoteWorkbench({
         ...(pendingImportMeta ? { slicerImport: pendingImportMeta } : {}),
       });
       setCalcResult(res.result);
-      setDetectedStockStatus(res.overallStockStatus);
+      setPricedSignature(signature);
       setInventoryChecks(res.inventoryChecks);
       setPrinterCompat(res.printerCompatibility);
       if (res.estimatedProfitability !== undefined) {
         setEstimatedProfitability(res.estimatedProfitability);
       }
       setPendingImportMeta(null);
-      setWbMessage(`Recalculated using locked pricing v${res.pricingVersionNumber} (${res.statusLabel}).`);
+      setWbMessage(preview ? "Preview only. The previous offer remains available until you approve this revision." : `Recalculated using locked pricing v${res.pricingVersionNumber} (${res.statusLabel}).`);
       await onUpdated();
     } catch (err) {
       setWbError(err instanceof Error ? err.message : 'Unable to recalculate quote.');
@@ -760,9 +730,7 @@ export function QuoteWorkbench({
       });
       setCalcResult(res.approvedQuote);
       setShowFilamentBreakdown(Boolean(res.approvedQuote.showFilamentBreakdown));
-      if (res.overallStockStatus) {
-        setDetectedStockStatus(res.overallStockStatus);
-      }
+      setPricedSignature(signature);
       if (res.inventoryChecks) {
         setInventoryChecks(res.inventoryChecks);
       }
@@ -851,7 +819,12 @@ export function QuoteWorkbench({
     n + (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((sum, g) => sum + (g ?? 0), 0)), 0);
   const currentGrams = current.reduce((n, p) => n + weight(p) * factor(p), 0);
   const currentMinutes = current.reduce((n, p) => n + p.printTimeMinutes * factor(p), 0);
-  const incomplete = current.some(p => p.printTimeMinutes <= 0 || weight(p) <= 0);
+  const incomplete = current.some(p => p.printTimeMinutes <= 0 || !p.filaments.length ||
+    p.filaments.some(f => !materials.some(m => m.code === f.materialCode) ||
+      (f.totalGrams ?? Object.values(f.breakdown ?? {}).reduce((sum, g) => sum + (g ?? 0), 0)) <= 0));
+  const dirtyPrice = !calcResult || signature !== pricedSignature ||
+    Math.abs(calcResult.totalFilamentGrams - currentGrams) > 0.01 || calcResult.totalPrintMinutes !== currentMinutes;
+  const blocked = !editable || incomplete || !!ocrProgress || approving || recalculating;
   const hasProcurementWarn = calcResult?.warnings.some((w) => w.code === 'PROCUREMENT_EXCEEDS_TOTAL');
 
   return (
@@ -1033,7 +1006,7 @@ export function QuoteWorkbench({
       <div className="callout callout-info" id="wb-current-totals">
         <strong>Current entries · {plates.length} {plates.length === 1 ? 'row' : 'rows'} · {currentGrams.toFixed(2)} g · {formatDuration(currentMinutes)}</strong>
         <p className="small">Check against the Bambu Studio total for all plates. If only combined totals are available for one material, enter them once in one row and name it “All plates combined”.</p>
-        {incomplete && <strong>Enter a positive time and weight for every plate before pricing.</strong>}
+        {incomplete && <strong>Enter a print time for each plate and a material and weight for every filament.</strong>}
       </div>
       {/* 3. Editable Plates & Filaments */}
       <div className="stack-sm">
@@ -1162,7 +1135,7 @@ export function QuoteWorkbench({
                       className="select"
                       value={fil.materialCode}
                       onChange={(e) =>
-                        updateFilament(plate.key, fil.key, { materialCode: e.target.value, productId: '' })
+                        updateFilament(plate.key, fil.key, { materialCode: e.target.value, productId: '', colourName: '' })
                       }
                     >
                       {materials.map((m) => (
@@ -1500,7 +1473,7 @@ export function QuoteWorkbench({
       </div>
 
       {/* Live Inventory & Printer Checks */}
-      {(inventoryChecks.length > 0 || printerCompat.length > 0) && (
+      {!dirtyPrice && (inventoryChecks.length > 0 || printerCompat.length > 0) && (
         <div className="workbench-plate stack-sm" id="wb-stock-checks">
           <div className="small" style={{ fontWeight: 700 }}>Live Inventory &amp; Printer Compatibility</div>
           {inventoryChecks.map((ck, i) => (
@@ -1544,14 +1517,14 @@ export function QuoteWorkbench({
         type="button"
         className="btn btn-secondary"
         onClick={() => void handleRecalculate()}
-        disabled={incomplete || !!ocrProgress || recalculating}
+        disabled={blocked}
       >
         {recalculating ? 'Recalculating...' : 'Recalculate & Check Stock'}
       </button>
 
       {/* Calculated Summary */}
-      {calcResult && (Math.abs(calcResult.totalFilamentGrams - currentGrams) > 0.01 || calcResult.totalPrintMinutes !== currentMinutes)
-        ? <div className="callout callout-warn">Entries changed. Recalculate to refresh pricing.</div>
+      {editable && dirtyPrice
+        ? <div className="callout callout-warn">Recalculate to review the current price before approval.</div>
         : calcResult && (
         <div className="workbench-plate stack-sm" id="wb-summary-card">
           <div className="row-between">
@@ -1624,7 +1597,7 @@ export function QuoteWorkbench({
       )}
 
       {/* Owner-only Private Margin Preview */}
-      {estimatedProfitability && (
+      {!dirtyPrice && estimatedProfitability && (
         <div id="wb-margin-preview" className="workbench-plate stack-sm">
           <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>
             <strong className="small">Private Cost &amp; Margin Preview (Owner Only)</strong>
@@ -1721,7 +1694,7 @@ export function QuoteWorkbench({
             type="button"
             className="btn btn-primary"
             onClick={() => void handleApprove()}
-            disabled={incomplete || !!ocrProgress || approving || (Boolean(importReview) && !importConfirmed)}
+            disabled={blocked || dirtyPrice || (Boolean(importReview) && !importConfirmed)}
           >
             {approving ? 'Approving...' : 'Approve & Send Quote'}
           </button>
@@ -1804,7 +1777,7 @@ export function QuoteWorkbench({
           type="button"
           className="btn btn-secondary btn-sm"
           onClick={() => void handleRecalculate()}
-          disabled={incomplete || !!ocrProgress || recalculating}
+          disabled={blocked}
         >
           {recalculating ? 'Calculating...' : 'Recalculate'}
         </button>
@@ -1812,7 +1785,7 @@ export function QuoteWorkbench({
           type="button"
           className="btn btn-primary btn-sm"
           onClick={() => void handleApprove()}
-          disabled={incomplete || !!ocrProgress || approving || (Boolean(importReview) && !importConfirmed)}
+          disabled={blocked || dirtyPrice || (Boolean(importReview) && !importConfirmed)}
         >
           {approving ? 'Approving...' : 'Approve'}
         </button>

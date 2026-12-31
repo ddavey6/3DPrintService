@@ -250,7 +250,7 @@ describe('Audit P0/P1 backend regressions', () => {
       env,
     );
     expect(approveRes.status).toBe(200);
-    const approveJson = (await approveRes.json()) as {
+    const approveJson = (await approveRes.json()) as { approvedAt: string;
       approvedQuote: { grandTotalCents: number; depositCents: number };
     };
     expect(approveJson.approvedQuote.grandTotalCents).toBe(2650);
@@ -261,7 +261,7 @@ describe('Audit P0/P1 backend regressions', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acceptedTerms: true }),
+        body: JSON.stringify({ acceptedTerms: true, approvedAt: approveJson.approvedAt }),
       },
       env,
     );
