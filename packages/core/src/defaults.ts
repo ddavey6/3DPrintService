@@ -310,7 +310,7 @@ export const DEFAULT_POLICIES: PolicyEntry[] = [
     slug: 'intellectual-property',
     title: 'Intellectual Property & Acceptable Use',
     content:
-      'By submitting a model or link from MakerWorld, Printables, Thingiverse, or elsewhere, you confirm you hold the necessary personal or commercial rights to have it fabricated. We do not accept safety-critical aircraft, automotive, medical, firearm, or load-bearing structural parts requiring engineering certification.',
+      'Comox Valley 3D Printing operates strictly as a local fabrication service for customer-supplied files and links. By submitting a model or link from MakerWorld, Printables, Thingiverse, or elsewhere, you confirm you hold the necessary rights or licence to have it printed and accept responsibility for compliance with applicable copyright, trademark, and licence terms. We reserve the right to decline any request, and we do not accept safety-critical aircraft, automotive, medical, firearm, or load-bearing structural parts requiring engineering certification.',
   },
   {
     slug: 'privacy',
