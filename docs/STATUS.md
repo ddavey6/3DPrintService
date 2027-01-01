@@ -3,6 +3,10 @@
 **Last Updated:** 2026-12-31 (Stages 0–7 + ChatGPT Audit Remediation `P0`/`P1`/`P2` + UX Polish complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
 **Active Stage:** Staging Live & Audit-Hardened — Ready for real spool import, live Bambu Studio file/screenshot calibration, optional Turnstile + Brevo/`ntfy` live secrets, optional Stage 5 LAN Bambu Lab probe, and Production launch approval
 
+## Catalogue naming correction
+
+Migration 0012 pauses 23 unstocked seeded entries (PLA Lite, original generic TPU, original single-colour PLA Silk, Support for PA/PET and Support for PLA White). The active catalogue retains 305 entries. Product labels follow the verified supplier URLs, including PLA Basic, PLA Silk+, PLA Silk Multi-Color, TPU for AMS, Support for ABS and Support for PLA/PETG. Archived variants remain available for historical references; their identity, spool weights and historical prices are retained. No physical stock or quote records are changed.
+
 ## Canadian spool price review, 2026-12-31
 
 Migration 0010 fills 292 blank seeded catalogue entries from Bambu Lab Canada's regular single-spool CAD prices. Supplier links identify the source by product family and size. These are a dated reference, not a live feed. Confirm colour availability when ordering. Migration 0011 fills the remaining 36 entries using Canadian replacement prices. PETG HF follows PETG Basic ($21.99), PLA Lite follows PLA Basic ($22.99), original PLA Silk follows Silk+ ($22.99) and generic TPU follows TPU 95A HF ($53.99). Support for PA/PET uses the $44.99 price of a 500 g Support for PLA/PETG spool as a budget estimate only. Do not substitute the material. Recheck these values when updating the regular catalogue. No physical spool purchase records or saved quotes are rewritten.

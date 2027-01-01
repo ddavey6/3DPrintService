@@ -2,6 +2,7 @@
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2026-12-31 | Pause unused obsolete catalogue variants and correct product labels. | Preserve historical IDs and physical spool links. Distinguish current Silk Multi-Color, Silk+ and TPU for AMS from old generic entries. |
 | 2026-12-31 | Use current replacement prices for 36 legacy spool entries. | Keep identities and stock separate. Use a same-size price reference for the discontinued support product without implying compatibility. |
 | 2026-12-31 | Keep print rates and show handling separately from regular spool cost. | New automatic shortages charge the unused share at the greater of the single-spool price and the previous $24.99 basis, plus shipping and supplier tax. Only actual procurement feeds the deposit cost test. Manual rows keep their existing policy. The margin preview assumes no resale of leftovers. |
 | 2026-12-31 | Require the displayed approval timestamp for acceptance and use conditional database updates. | Only one acceptance can win. An administrator preview must leave the sent quote intact until reapproval. |
