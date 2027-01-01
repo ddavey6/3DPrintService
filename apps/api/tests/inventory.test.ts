@@ -46,6 +46,8 @@ describe('CV3DP Stage 2 Inventory, Catalogue & Atomic Reservation API tests', ()
         colourName: string;
         retailPriceCadCents: number | null;
         swatchHex: string;
+        productName: string;
+        isActive: boolean;
       }>;
     };
     expect(cat.count).toBeGreaterThanOrEqual(300);
@@ -65,6 +67,23 @@ describe('CV3DP Stage 2 Inventory, Catalogue & Atomic Reservation API tests', ()
     expect(retail('TPU', 'Blaze')).toBe(7699);
     expect(retail('TPU', 'Frozen')).toBe(7699);
     expect(retail('TPU', 'Quicksilver')).toBe(5399);
+    const active = bambu.filter(p => p.isActive);
+    expect(active).toHaveLength(305);
+    expect(active.some(p => /^Lite /.test(p.colourName))).toBe(false);
+    expect(active.some(p => p.colourName === 'Support for PA/PET')).toBe(false);
+    expect(active.some(p => p.colourName === 'Support for PLA White')).toBe(false);
+    expect(active.filter(p => p.productName === 'TPU for AMS')).toHaveLength(7);
+    expect(active.filter(p => p.productName === 'PLA Silk Multi-Color')).toHaveLength(10);
+    expect(active.filter(p => p.productName === 'PLA Silk+')).toHaveLength(13);
+    expect(active.find(p => p.colourName === 'Silk Midnight Blaze (Blue-Red)')).toMatchObject({
+      productName: 'PLA Silk Multi-Color', retailPriceCadCents: 3199,
+    });
+    expect(active.find(p => p.colourName === 'For AMS Black')).toMatchObject({
+      productName: 'TPU for AMS', retailPriceCadCents: 4999,
+    });
+    expect(active.find(p => p.colourName === 'Support for PLA/PETG Nature')?.productName).toBe('Support for PLA/PETG');
+    expect(active.find(p => p.colourName === 'Support for ABS')?.productName).toBe('Support for ABS');
+
 
     const pubRes = await app.request('http://127.0.0.1:8787/api/public/catalogue?material=PLA_BASIC', {}, env);
     expect(pubRes.status).toBe(200);
