@@ -51,13 +51,17 @@ describe('CV3DP Stage 2 Inventory, Catalogue & Atomic Reservation API tests', ()
     expect(cat.count).toBeGreaterThanOrEqual(300);
     const bambu = cat.products.filter((p) => p.manufacturer === 'Bambu Lab');
     expect(bambu.length).toBeGreaterThanOrEqual(300);
-    expect(bambu.filter(p => p.retailPriceCadCents !== null)).toHaveLength(292);
+    expect(bambu.filter(p => (p.retailPriceCadCents ?? 0) > 0)).toHaveLength(328);
     const retail = (code: string, colour: string) =>
       bambu.find(p => p.materialCode === code && p.colourName === colour)?.retailPriceCadCents;
     expect(retail('PLA_BASIC', 'Black')).toBe(2299);
     expect(retail('PLA_BASIC', 'Aero Black')).toBe(5799);
     expect(retail('PETG_BASIC_HF', 'Lime Green')).toBe(2199);
-    expect(retail('PETG_BASIC_HF', 'HF Lime Green')).toBeNull();
+    expect(retail('PETG_BASIC_HF', 'HF Lime Green')).toBe(2199);
+    expect(retail('PLA_BASIC', 'Lite Black')).toBe(2299);
+    expect(retail('PLA_SILK', 'Silk Blue')).toBe(2299);
+    expect(retail('TPU', 'Black')).toBe(5399);
+    expect(retail('PA_CF', 'Support for PA/PET')).toBe(4499);
     expect(retail('TPU', 'Blaze')).toBe(7699);
     expect(retail('TPU', 'Frozen')).toBe(7699);
     expect(retail('TPU', 'Quicksilver')).toBe(5399);
