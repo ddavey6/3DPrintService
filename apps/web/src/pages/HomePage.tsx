@@ -165,7 +165,7 @@ export function HomePage() {
             <div className="step-badge step-badge-2">02</div>
             <h3>Estimate &amp; Submit</h3>
             <p className="small muted" style={{ marginTop: '8px' }}>
-              Use the instant calculator if you know grams and print time, or send us your model and we will slice it in Bambu Studio for a free exact quote.
+              Use the instant calculator if you know grams and print time, or send us your model and we will review the print data and slice it if needed for a free binding quote.
             </p>
           </div>
 

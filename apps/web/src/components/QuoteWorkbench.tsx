@@ -74,7 +74,6 @@ interface QuoteWorkbenchProps {
 
 function buildInitialState(detail: AdminQuoteDetail): {
   plates: EditablePlateRow[];
-  cadHours: string;
   finishingHours: string;
   isRush: boolean;
   discountPercent: string;
@@ -137,7 +136,6 @@ function buildInitialState(detail: AdminQuoteDetail): {
 
     return {
       plates,
-      cadHours: existing.input.cadDesignHours ? String(existing.input.cadDesignHours) : '0',
       finishingHours: existing.input.finishingHours ? String(existing.input.finishingHours) : '0',
       isRush: Boolean(existing.input.isRush),
       discountPercent: existing.input.discountPercent ? String(existing.input.discountPercent) : '0',
@@ -185,7 +183,6 @@ function buildInitialState(detail: AdminQuoteDetail): {
         })),
       },
     ],
-    cadHours: '0',
     finishingHours: '0',
     isRush: detail.quote.isRush,
     discountPercent: '0',
@@ -218,7 +215,6 @@ export function QuoteWorkbench({
   const materials = detail.quote.pricingSnapshot.materials;
   const [nextKey, setNextKey] = useState(1000);
   const [plates, setPlates] = useState<EditablePlateRow[]>(() => buildInitialState(detail).plates);
-  const [cadHours, setCadHours] = useState(() => buildInitialState(detail).cadHours);
   const [finishingHours, setFinishingHours] = useState(() => buildInitialState(detail).finishingHours);
   const [isRush, setIsRush] = useState(() => buildInitialState(detail).isRush);
   const [discountPercent, setDiscountPercent] = useState(() => buildInitialState(detail).discountPercent);
@@ -305,10 +301,12 @@ export function QuoteWorkbench({
   const [copiedLink, setCopiedLink] = useState(false);
 
   // AdminQuotesPage remounts the workbench when switching quotes.
-  const signature = JSON.stringify([plates, specialOrders, cadHours, finishingHours, isRush,
+  const signature = JSON.stringify([plates, specialOrders, finishingHours, isRush,
     discountPercent, discountFixedDollars, manualAdjustmentDollars, manualAdjustmentReason,
     assignedPrinterId, selectedPromoCode]);
   const [pricedSignature, setPricedSignature] = useState(signature);
+  const [verifiedSignature, setVerifiedSignature] = useState<string | null>(null);
+  useEffect(() => { setVerifiedSignature(null); }, [signature]);
   const editable = ['quote_requested', 'awaiting_review', 'awaiting_slicing', 'quote_prepared',
     'quote_sent', 'awaiting_customer_acceptance'].includes(detail.quote.status);
   const preview = ['quote_sent', 'awaiting_customer_acceptance'].includes(detail.quote.status);
@@ -670,7 +668,7 @@ export function QuoteWorkbench({
     return {
       input: {
         plates: mappedPlates,
-        cadDesignHours: Math.max(0, Number(cadHours) || 0),
+        cadDesignHours: 0,
         finishingHours: Math.max(0, Number(finishingHours) || 0),
         isRush,
         specialOrders: mappedSpecialOrders,
@@ -735,6 +733,7 @@ export function QuoteWorkbench({
         publicNote: publicNote.trim(),
         showFilamentBreakdown,
         allowProcurementExceedsTotal: allowOverride,
+        bambuStudioReviewed: verifiedSignature === signature,
       });
       setCalcResult(res.approvedQuote);
       setShowFilamentBreakdown(Boolean(res.approvedQuote.showFilamentBreakdown));
@@ -747,6 +746,7 @@ export function QuoteWorkbench({
       }
       setImportReview(null);
       setImportConfirmed(false);
+      setVerifiedSignature(null);
       setWbMessage(`Quote approved & ready for customer acceptance (expires ${new Date(res.quoteExpiresAt).toLocaleDateString('en-CA')}).`);
       await onUpdated();
     } catch (err) {
@@ -1303,10 +1303,6 @@ export function QuoteWorkbench({
       <div className="workbench-plate stack-sm">
         <div className="grid-3">
           <div className="field">
-            <label htmlFor="wb-cad">CAD Design (hrs)</label>
-            <input id="wb-cad" className="input mono" type="number" min="0" step="0.25" value={cadHours} onChange={(e) => setCadHours(e.target.value)} />
-          </div>
-          <div className="field">
             <label htmlFor="wb-fin">Finishing (hrs)</label>
             <input id="wb-fin" className="input mono" type="number" min="0" step="0.25" value={finishingHours} onChange={(e) => setFinishingHours(e.target.value)} />
           </div>
@@ -1693,6 +1689,15 @@ export function QuoteWorkbench({
             <input id="wb-public-note" className="input" placeholder="e.g. Printed on X2D at 0.20mm" value={publicNote} onChange={(e) => setPublicNote(e.target.value)} />
           </div>
         </div>
+        <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
+          <input
+            id="wb-bambu-reviewed-checkbox"
+            type="checkbox"
+            checked={verifiedSignature === signature}
+            onChange={(e) => setVerifiedSignature(e.target.checked ? signature : null)}
+          />
+          <span className="xsmall">I personally verified the current quote's print data in Bambu Studio. Leave unchecked for a manual or otherwise unverified review.</span>
+        </label>
         <label className="checkbox-row" style={{ minHeight: 'auto', padding: 0 }}>
           <input
             id="wb-share-breakdown-checkbox"

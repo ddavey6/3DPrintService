@@ -215,7 +215,7 @@ export function TrackOrderPage() {
                 case 'awaiting_review':
                 case 'awaiting_slicing':
                 case 'quote_prepared':
-                  return 'No action needed right now — we will slice your model in Bambu Studio and update this page with your confirmed quote.';
+                  return 'No action needed right now — we will review your print data and update this page with your confirmed quote.';
                 case 'quote_sent':
                 case 'awaiting_customer_acceptance':
                   return 'Scroll down to review your confirmed CAD quote and accept it to unlock Interac e-Transfer deposit instructions.';
@@ -476,7 +476,7 @@ export function TrackOrderPage() {
                   {data.acceptedAt ? 'Confirmed Order Quote' : 'Reviewed Binding Quote'}
                 </strong>
                 <span className="badge badge-ok">
-                  {data.acceptedAt ? 'Accepted' : 'Reviewed in Bambu Studio'}
+                  {data.acceptedAt ? 'Accepted' : data.approvedQuote.bambuStudioReviewed === true ? 'Reviewed in Bambu Studio' : 'Reviewed quote'}
                 </span>
               </div>
 

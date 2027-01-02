@@ -117,7 +117,7 @@ afterEach(() => {
 });
 
 describe('Audit P0/P1 backend regressions', () => {
-  it('P0-1: preserves mixed materials, multi-plate, copies, CAD, finishing, and rush from /estimate through /quotes, /recalculate, /approve, and /accept', async () => {
+  it('P0-1: preserves mixed materials, multi-plate, copies, finishing, and rush from /estimate through /quotes, /recalculate, /approve, and /accept', async () => {
     const app = createApp();
     const env = createTestEnv();
     const cookie = await loginAdmin(app, env);
@@ -274,7 +274,7 @@ describe('Audit P0/P1 backend regressions', () => {
     expect(acceptJson.approvedQuote.depositCents).toBe(663);
     expect(acceptJson.depositInstructions.depositCents).toBe(663);
 
-    // Multi-plate + multi-copy + CAD + finishing + rush consistency check
+    // Multi-plate + multi-copy + finishing + rush consistency check
     const complexInput = {
       plates: [
         {
@@ -296,7 +296,7 @@ describe('Audit P0/P1 backend regressions', () => {
           ],
         },
       ],
-      cadDesignHours: 1,
+      cadDesignHours: 0,
       finishingHours: 0.5,
       isRush: true,
       specialOrders: [],
@@ -305,6 +305,13 @@ describe('Audit P0/P1 backend regressions', () => {
       stockStatus: 'in_stock' as const,
       classification: 'instant_estimate' as const,
     };
+
+    const rejectedCad = await app.request(
+      'http://127.0.0.1:8787/api/public/estimate',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...complexInput, cadDesignHours: 1 }) }, env,
+    );
+    expect(rejectedCad.status).toBe(400);
 
     const complexEstRes = await app.request(
       'http://127.0.0.1:8787/api/public/estimate',
@@ -318,6 +325,20 @@ describe('Audit P0/P1 backend regressions', () => {
     const complexEst = ((await complexEstRes.json()) as { estimate: { grandTotalCents: number; depositCents: number; totalFilamentGrams: number; totalPrintMinutes: number } }).estimate;
     expect(complexEst.totalFilamentGrams).toBe(140);
     expect(complexEst.totalPrintMinutes).toBe(300);
+
+    const rejectedCadQuote = await app.request(
+      'http://127.0.0.1:8787/api/public/quotes',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'CAD not offered', customerEmail: 'cad@example.invalid',
+          modelDescription: 'CAD service must not be quoted',
+          materials: [{ materialCode: 'PLA_BASIC', colourName: 'Test Black', productId: plaBlackId }],
+          quantity: 2, estimateInput: { ...complexInput, cadDesignHours: 1 },
+          ipRightsConfirmed: true, policyAccepted: true,
+        }) }, env,
+    );
+    expect(rejectedCadQuote.status).toBe(400);
+    expect(await rejectedCadQuote.json()).toMatchObject({ error: 'Custom CAD design is not offered.' });
 
     const complexQuoteRes = await app.request(
       'http://127.0.0.1:8787/api/public/quotes',

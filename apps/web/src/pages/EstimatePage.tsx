@@ -338,7 +338,7 @@ export function EstimatePage() {
       )}
 
       <div className="callout callout-warn">
-        <strong>Instant Estimate — Not a Binding Quote.</strong> Final pricing is confirmed only after we review and slice your model in Bambu Studio (including supports, purge, and prime tower filament).
+        <strong>Instant Estimate — Not a Binding Quote.</strong> Final pricing is confirmed only after we review your model and confirm print data (including supports, purge, and prime tower filament).
       </div>
 
       <div className="row-between" style={{ gap: '8px', flexWrap: 'wrap' }}>

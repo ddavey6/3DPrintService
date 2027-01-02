@@ -489,18 +489,6 @@ export function AdminPricingPage() {
             />
           </div>
           <div className="field">
-            <label htmlFor="rate-cad">CAD design ($ / hr)</label>
-            <input
-              id="rate-cad"
-              className="input mono"
-              type="number"
-              step="1"
-              min="0"
-              value={centsToDollars(rules.cadDesignHourlyCents)}
-              onChange={(e) => setRules({ ...rules, cadDesignHourlyCents: dollarsToCents(e.target.value) })}
-            />
-          </div>
-          <div className="field">
             <label htmlFor="rate-fin">Finishing / assembly ($ / hr)</label>
             <input
               id="rate-fin"

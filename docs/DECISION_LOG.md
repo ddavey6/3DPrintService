@@ -2,6 +2,9 @@
 
 | Date | Decision | Rationale |
 |---|---|---|
+| 2027-01-01 | Explicitly attest to Bambu Studio review per approved quote; no inference from approval or import. | Accurate customer-facing provenance; historical quotes default unverified, and revisions require fresh attestation. |
+| 2027-01-01 | Fabrication of customer-supplied models only; no custom CAD service. | Align storefront and new quote validation while retaining historical accounting and special-order filament deposit rules. |
+| 2027-01-01 | Correct legacy public supplier contact and policy settings through migration 0013 (local only pending approval). | Replace the known placeholder and contradictory default text without changing payment settings, accepted quote snapshots or customized policy entries. |
 | 2026-12-31 | Pause unused obsolete catalogue variants and correct product labels. | Preserve historical IDs and physical spool links. Distinguish current Silk Multi-Color, Silk+ and TPU for AMS from old generic entries. |
 | 2026-12-31 | Use current replacement prices for 36 legacy spool entries. | Keep identities and stock separate. Use a same-size price reference for the discontinued support product without implying compatibility. |
 | 2026-12-31 | Keep print rates and show handling separately from regular spool cost. | New automatic shortages charge the unused share at the greater of the single-spool price and the previous $24.99 basis, plus shipping and supplier tax. Only actual procurement feeds the deposit cost test. Manual rows keep their existing policy. The margin preview assumes no resale of leftovers. |
