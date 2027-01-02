@@ -9,7 +9,7 @@ Summary of core business and technical requirements (derived from the owner's sp
 - **Equipment:**
   - Bambu Lab X2D (dual-nozzle, enclosed, 65 °C heated chamber, AMS 2 Pro)
   - Bambu Lab A1 Mini (open frame, 180 × 180 × 180 mm)
-  - Bambu Studio + CAD modelling experience
+  - Bambu Studio slicing; customer-supplied models only (no custom 3D modelling or CAD design)
 - **Brand:** Provisional name **Comox Valley 3D Printing** — business name, tagline, contact details, pickup rules, rates, taxes, and policies are configurable from the admin dashboard.
 - **Payments:** Interac e-Transfer verified manually by the owner (no paid payment processor initially).
 
@@ -23,7 +23,7 @@ Summary of core business and technical requirements (derived from the owner's sp
    - Private unguessable order/quote tracking link (no forced customer accounts).
    - Configurable customer policies (Terms, Privacy, Deposits, BC Cancellations & Refunds, 14-day Pickup, Print Quality, IP Rights, Acceptable Use).
 2. **Centralized Pricing Engine (CAD, Integer Cents):**
-   - 12 editable material rates per 100 g, machine time ($2/hr default), minimum order ($15 default), CAD design ($50/hr), finishing ($30/hr), rush surcharge (50%), optional GST (5%) & BC PST (7%) non-compounded toggles, special-order surcharge formulas, deposit minimums (standard 25% or $5, special order 50% or procurement cost, CAD 50%, rush 100%), and 15% inventory planning reserve (never charged as a hidden fee).
+   - 12 editable material rates per 100 g, machine time ($2/hr default), minimum order ($15 default), finishing ($30/hr), rush surcharge (50%), optional GST (5%) & BC PST (7%) non-compounded toggles, special-order surcharge formulas, deposit minimums (standard 25% or $5, special order 50% or procurement cost, rush 100%), and 15% inventory planning reserve (never charged as a hidden fee).
    - Immutable versioned pricing snapshots on every quote/order so rate updates never alter historic quotes.
 3. **Filament Catalogue & Inventory (Stage 2):**
    - Product vs. physical spool separation, CSV/Excel import with preview, quick iPhone remaining adjustments, scale tare calculator, atomic reservations, personal print deduction.

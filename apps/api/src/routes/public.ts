@@ -319,6 +319,10 @@ publicRoutes.post('/estimate', async (c) => {
     );
   }
 
+  if (parsed.data.cadDesignHours > 0) {
+    return c.json({ error: 'Custom CAD design is not offered.' }, 400);
+  }
+
   let resolvedPromo: { code: string; summary: string; snapshot: PromoRuleSnapshot } | null = null;
   let promoError: string | null = null;
   if (parsed.data.promoCode && parsed.data.promoCode.trim()) {
@@ -431,6 +435,9 @@ publicRoutes.post('/quotes', async (c) => {
   }
 
   const data = parsed.data;
+  if ((data.estimateInput?.cadDesignHours ?? 0) > 0) {
+    return c.json({ error: 'Custom CAD design is not offered.' }, 400);
+  }
   const turnstileCheck = await verifyTurnstileToken(
     data.turnstileToken,
     getClientIp(c.req.raw),
@@ -1212,7 +1219,7 @@ publicRoutes.get('/quotes/:token', async (c) => {
 
   const { payments, paymentSummary } = paymentsLoaded;
   const approvedQuoteParsed = row.approved_quote_json
-    ? (JSON.parse(row.approved_quote_json) as QuoteCalculationResult & { publicNote?: string })
+    ? (JSON.parse(row.approved_quote_json) as QuoteCalculationResult & { publicNote?: string; bambuStudioReviewed?: boolean })
     : null;
 
   let depositInstructions: {
@@ -1324,6 +1331,7 @@ publicRoutes.get('/quotes/:token', async (c) => {
     ? {
         ...approvedQuoteParsed,
         showFilamentBreakdown: showBreakdown,
+        bambuStudioReviewed: approvedQuoteParsed.bambuStudioReviewed === true,
         filamentLines: showBreakdown ? approvedQuoteParsed.filamentLines ?? [] : [],
         inventoryReserveByMaterial: [],
       }
@@ -1366,7 +1374,15 @@ publicRoutes.get('/quotes/:token', async (c) => {
     })),
     pickupDetails,
     filamentSupplierEta: isFilamentStage ? row.filament_supplier_eta : null,
-    bcDisclosure: bcDisclosure ? { ...bcDisclosure, ipHash: undefined } : null,
+    // Preserve the historical acceptance snapshot; only substitute today's contact
+    // for the known invalid placeholder in the customer-facing projection.
+    bcDisclosure: bcDisclosure ? {
+      ...bcDisclosure,
+      contactEmail: bcDisclosure.contactEmail === 'quotes@example.invalid'
+        ? settings.contactEmail
+        : bcDisclosure.contactEmail,
+      ipHash: undefined,
+    } : null,
     customerTimeline,
     // Public file metadata only (never storageKey, sha256, or download URL)
     files: (filesRes.results ?? []).map((f) => ({

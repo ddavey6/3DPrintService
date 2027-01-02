@@ -280,13 +280,13 @@ export const DEFAULT_POLICIES: PolicyEntry[] = [
     slug: 'terms',
     title: 'Terms of Service',
     content:
-      'All instant estimates are non-binding approximations. A binding quote is issued only after we review and slice your model in Bambu Studio. We reserve the right to decline unsafe, unlawful, or unsuitable print requests.',
+      'All instant estimates are non-binding approximations. A binding quote is issued only after we review your model and confirm print data. We print customer-supplied models and do not offer custom 3D modelling or CAD design. We reserve the right to decline unsafe, unlawful, or unsuitable print requests.',
   },
   {
     slug: 'deposits',
     title: 'Deposits & Interac e-Transfer',
     content:
-      'Standard prints require a deposit of 25% or $5 CAD (whichever is greater). Special-order filament orders require 50% or the procurement cost (whichever is greater). Custom CAD design requires 50%, and rush orders require 100%. Deposits are credited toward your total, with the balance due at pickup via Interac e-Transfer or arranged method. Production begins only after deposit receipt is confirmed.',
+      'Standard prints require a deposit of 25% or $5 CAD (whichever is greater). Special-order filament orders require 50% or the procurement cost (whichever is greater). Rush orders require 100%. Deposits are credited toward your total, with the balance due at pickup via Interac e-Transfer or arranged method. Production begins only after deposit receipt is confirmed.',
   },
   {
     slug: 'cancellations-refunds',
@@ -325,7 +325,7 @@ export const DEFAULT_NOTIFICATION_TEMPLATES: NotificationTemplate[] = [
     eventType: 'quote_requested',
     subject: 'Quote Request Received — {{QUOTE_NUMBER}}',
     body:
-      'Hi {{CUSTOMER_NAME}},\n\nThanks for reaching out to {{BUSINESS_NAME}}! We received your quote request ({{QUOTE_NUMBER}}) and will review and slice it in Bambu Studio shortly.\n\nTrack your request anytime (no account needed):\n{{TRACKING_URL}}\n\nNote: Quotes and local Courtenay pickup are always free.',
+      'Hi {{CUSTOMER_NAME}},\n\nThanks for reaching out to {{BUSINESS_NAME}}! We received your quote request ({{QUOTE_NUMBER}}) and will review it and confirm the print data shortly.\n\nTrack your request anytime (no account needed):\n{{TRACKING_URL}}\n\nNote: Quotes and local Courtenay pickup are always free.',
   },
   {
     eventType: 'quote_ready',
@@ -394,7 +394,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   businessName: 'Comox Valley 3D Printing',
   tagline: 'Precision custom 3D printing right here in Courtenay, BC — honest pricing, dual-nozzle quality, local pickup.',
   publicPickupArea: 'Courtenay, BC (Comox Valley)',
-  contactEmail: 'quotes@example.invalid',
+  contactEmail: 'ddavey6@icloud.com',
   contactPhone: '',
   privatePickupAddress: 'Configure private pickup address in Admin Settings (never shown publicly).',
   interacEmail: 'configure-etransfer@example.invalid',

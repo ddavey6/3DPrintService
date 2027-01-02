@@ -407,7 +407,7 @@ export interface AdminOrderDetail {
     pricingVersionNumber: number;
     assignedPrinterId: number | null;
     printerName: string | null;
-    approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
+    approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean; bambuStudioReviewed?: boolean }) | null;
     bcSupplyDate: string | null;
     acceptedAt: string | null;
     depositConfirmedAt: string | null;
@@ -534,7 +534,7 @@ export interface TrackedQuoteResponse {
   isRush: boolean;
   pricingVersionNumber: number;
   estimate: QuoteCalculationResult | null;
-  approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
+  approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean; bambuStudioReviewed?: boolean }) | null;
   approvedAt: string | null;
   quoteExpiresAt: string | null;
   acceptedAt: string | null;
@@ -685,7 +685,7 @@ export interface AdminQuoteDetail {
     promoSnapshot?: PromoRuleSnapshot | null;
     estimate: QuoteCalculationResult | null;
     reviewedInput: { input: QuoteCalculationInput; filamentProductIds?: Array<number | null> } | null;
-    approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean }) | null;
+    approvedQuote: (QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean; bambuStudioReviewed?: boolean }) | null;
     approvedAt: string | null;
     quoteExpiresAt: string | null;
     acceptedAt: string | null;
@@ -1308,6 +1308,7 @@ export const api = {
       publicNote?: string;
       showFilamentBreakdown?: boolean;
       allowProcurementExceedsTotal?: boolean;
+      bambuStudioReviewed?: boolean;
     },
   ) =>
     apiRequest<{
@@ -1318,7 +1319,7 @@ export const api = {
       statusLabel: string;
       approvedAt: string;
       quoteExpiresAt: string;
-      approvedQuote: QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean };
+      approvedQuote: QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean; bambuStudioReviewed?: boolean };
       overallStockStatus?: 'in_stock' | 'insufficient_stock' | 'special_order';
       inventoryChecks?: InventoryCheckLine[];
       estimatedProfitability?: EstimatedJobProfitabilityResult | null;
@@ -1331,7 +1332,7 @@ export const api = {
       ok: boolean;
       id: number;
       showFilamentBreakdown: boolean;
-      approvedQuote: QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean };
+      approvedQuote: QuoteCalculationResult & { publicNote?: string; showFilamentBreakdown?: boolean; bambuStudioReviewed?: boolean };
     }>(`/api/admin/quotes/${quoteId}/breakdown-visibility`, {
       method: 'PATCH',
       body: JSON.stringify({ showFilamentBreakdown }),

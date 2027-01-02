@@ -656,7 +656,7 @@ export function QuoteRequestPage() {
       <div className="section-header" style={{ marginBottom: 0 }}>
         <h1>Request a Free Quote</h1>
         <p className="muted">
-          Upload your ready-to-print 3D model file or paste a link from MakerWorld, Printables, or Thingiverse. We will slice it in Bambu Studio and confirm your price in Canadian dollars.
+          Upload your ready-to-print 3D model file or paste a link from MakerWorld, Printables, or Thingiverse. We will review the print data, slice it if needed and confirm your price in Canadian dollars.
         </p>
       </div>
 

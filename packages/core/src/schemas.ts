@@ -357,6 +357,8 @@ export const adminQuoteApproveSchema = z.object({
   expiryDays: z.number().int().min(1).max(60).optional().default(14),
   publicNote: z.string().max(1000).optional().default(''),
   showFilamentBreakdown: z.boolean().optional().default(false),
+  // Authenticated operator attestation for this specific approval; never inferred from pricing/import.
+  bambuStudioReviewed: z.boolean().optional().default(false),
   allowProcurementExceedsTotal: z.boolean().optional().default(false),
 });
 

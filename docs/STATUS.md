@@ -3,6 +3,14 @@
 **Last Updated:** 2026-12-31 (Stages 0–7 + ChatGPT Audit Remediation `P0`/`P1`/`P2` + UX Polish complete; password-protected Staging `cv3dp-api-staging` live with verified Google Drive uploads; **\$0 spent**; Production `cv3dp-api-prod` inactive awaiting owner approval)
 **Active Stage:** Staging Live & Audit-Hardened — Ready for real spool import, live Bambu Studio file/screenshot calibration, optional Turnstile + Brevo/`ntfy` live secrets, optional Stage 5 LAN Bambu Lab probe, and Production launch approval
 
+## January 1 pre-launch fixes (local only — not deployed)
+
+- Migration 0013 replaces the known public-contact placeholder with the owner-approved contact and corrects only the legacy terms/deposit wording, preserving custom policies, payment settings, and order records. Apply to staging only after explicit approval, before deploying the Worker. The public API displays the current contact for historical acceptance snapshots containing the old placeholder without changing the saved contract.
+- The operator must explicitly attest to review of the current print data in Bambu Studio when approving. Manual, imported-but-unverified and legacy approvals do not get the claim; approval revisions require a fresh attestation. The approved payload and audit log record it.
+- Customer-supplied model fabrication only: custom CAD hours are disabled in new public estimates/requests and admin recalculation/approval. Existing CAD pricing fields and historical accounting remain readable; special-order filament procurement, standard and rush deposit calculations are unchanged.
+- Real customer email delivery and Interac payment workflow remain unverified; staging and production unchanged by the local work.
+- Local verification: full CI command passed (84 core tests, 1 pre-existing skipped real-file fixture, 45 API tests, logical backup/restore, production web build); all 13 migrations applied to empty local Wrangler D1. Focused API tests passed again after extending CAD validation assertions. Browser regression `pnpm test:e2e:prelaunch` passed both review paths and unpaid acceptance against the built frontend and real API with in-memory D1, because local Wrangler dev failed on this execution host (network interface enumeration). No deployment or hardware verification implied.
+
 ## Catalogue naming correction
 
 Migration 0012 pauses 23 unstocked seeded entries (PLA Lite, original generic TPU, original single-colour PLA Silk, Support for PA/PET and Support for PLA White). The active catalogue retains 305 entries. Product labels follow the verified supplier URLs, including PLA Basic, PLA Silk+, PLA Silk Multi-Color, TPU for AMS, Support for ABS and Support for PLA/PETG. Archived variants remain available for historical references; their identity, spool weights and historical prices are retained. No physical stock or quote records are changed.

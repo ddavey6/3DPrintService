@@ -250,6 +250,9 @@ workbenchRoutes.post('/quotes/:id/recalculate', async (c) => {
     }
   }
 
+  if (parsed.data.input.cadDesignHours > 0) {
+    return c.json({ error: 'Custom CAD design is not offered.' }, 400);
+  }
   const lockedRules = JSON.parse(quote.pricing_snapshot_json) as PricingRules;
   const { inventoryChecks, overallStockStatus, printerCompatibility } =
     await computeInventoryAndPrinterChecks(
@@ -486,6 +489,10 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     );
   }
 
+  if ((inputToUse.cadDesignHours ?? 0) > 0) {
+    return c.json({ error: 'Custom CAD design is not offered.' }, 400);
+  }
+
   const productIdsToUse: Array<number | null> =
     parsed.data.filamentProductIds ??
     (parsed.data.input ? undefined : storedProductIds) ??
@@ -586,6 +593,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
     stockStatus: effectiveStockStatus,
     publicNote: parsed.data.publicNote ?? '',
     showFilamentBreakdown: Boolean(parsed.data.showFilamentBreakdown),
+    bambuStudioReviewed: parsed.data.bambuStudioReviewed === true,
     pricingVersionNumber: quote.pricing_version_number,
   };
 
@@ -658,6 +666,7 @@ workbenchRoutes.post('/quotes/:id/approve', async (c) => {
       approvedDepositCents: result.depositCents,
       manualAdjustmentCents: result.manualAdjustmentCents,
       showFilamentBreakdown: approvedPayload.showFilamentBreakdown,
+      bambuStudioReviewed: approvedPayload.bambuStudioReviewed,
       effectiveStockStatus,
       expiresAt: expiresAtIso,
     },

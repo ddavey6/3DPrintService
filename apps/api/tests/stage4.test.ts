@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_BUSINESS_SETTINGS } from '@cv3dp/core';
 import { createApp } from '../src/app.ts';
 import type { Env } from '../src/types.ts';
 import { createMemoryD1 } from './d1-memory.ts';
@@ -38,6 +40,7 @@ async function setupSeededSpoolAndAcceptedOrder(
   env: Env,
   cookie: string,
   colourName = 'Jet Black',
+  bambuStudioReviewed?: boolean,
 ) {
   // Ensure a catalogue product + active 1000 g spool exist
   const catRes = await app.request(
@@ -152,6 +155,18 @@ async function setupSeededSpoolAndAcceptedOrder(
     classification: 'reviewed_quote',
   };
 
+  if (bambuStudioReviewed !== undefined) {
+    for (const action of ['recalculate', 'approve']) {
+      const forbidden = await app.request(
+        `https://test.cv3dp.local/api/admin/quotes/${quoteId}/${action}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+          body: JSON.stringify({ input: { ...calcInput, cadDesignHours: 1 }, filamentProductIds: [productId] }) },
+        env,
+      );
+      expect(forbidden.status).toBe(400);
+    }
+  }
+
   const recalcRes = await app.request(
     `https://test.cv3dp.local/api/admin/quotes/${quoteId}/recalculate`,
     {
@@ -176,11 +191,21 @@ async function setupSeededSpoolAndAcceptedOrder(
         input: calcInput,
         filamentProductIds: [productId],
         expiryDays: 14,
+        ...(bambuStudioReviewed === undefined ? {} : { bambuStudioReviewed }),
       }),
     },
     env,
   );
   expect(approveRes.status).toBe(200);
+
+  const trackedBefore = await app.request(
+    `https://test.cv3dp.local/api/public/quotes/${created.trackingToken}`, {}, env,
+  );
+  expect(trackedBefore.status).toBe(200);
+  expect(await trackedBefore.json()).toMatchObject({
+    approvedQuote: { bambuStudioReviewed: bambuStudioReviewed === true },
+    bcDisclosure: { contactEmail: DEFAULT_BUSINESS_SETTINGS.contactEmail },
+  });
 
   // Customer accepts reviewed quote
   const acceptRes = await app.request(
@@ -201,6 +226,15 @@ async function setupSeededSpoolAndAcceptedOrder(
   expect(acceptJson.bcDisclosure.totalCents).toBe(2000);
   expect(acceptJson.bcDisclosure.depositCents).toBe(500);
   expect(acceptJson.bcDisclosure.bcSupplyDate).toBeTruthy();
+  const trackedAfter = await app.request(
+    `https://test.cv3dp.local/api/public/quotes/${created.trackingToken}`, {}, env,
+  );
+  expect(await trackedAfter.json()).toMatchObject({
+    status: 'awaiting_deposit',
+    approvedQuote: { bambuStudioReviewed: bambuStudioReviewed === true },
+    bcDisclosure: { contactEmail: DEFAULT_BUSINESS_SETTINGS.contactEmail },
+    paymentHistory: [],
+  });
 
   return {
     productId,
@@ -221,6 +255,65 @@ afterEach(() => {
 });
 
 describe('CV3DP Stage 4 API — orders, Interac e-Transfer payments, pickup privacy & notifications', () => {
+  it.each([undefined, true])('prelaunch: approval and acceptance record explicit Bambu review (%s), with no payments', async (verified) => {
+    const app = createApp();
+    const env = makeEnv();
+    const cookie = await loginAdmin(app, env);
+    const order = await setupSeededSpoolAndAcceptedOrder(app, env, cookie, 'Prelaunch Black', verified);
+    const original = await env.DB.prepare('SELECT acceptance_snapshot_json FROM quotes WHERE id = ?1')
+      .bind(order.quoteId).first<{ acceptance_snapshot_json: string }>();
+    // Simulate a historical accepted quote with no review provenance and the old supplier placeholder.
+    await env.DB.prepare(`UPDATE quotes SET approved_quote_json = json_remove(approved_quote_json, '$.bambuStudioReviewed'),
+      acceptance_snapshot_json = json_set(acceptance_snapshot_json, '$.contactEmail', 'quotes@example.invalid') WHERE id = ?1`)
+      .bind(order.quoteId).run();
+    const prior = await env.DB.prepare('SELECT acceptance_snapshot_json FROM quotes WHERE id = ?1')
+      .bind(order.quoteId).first<{ acceptance_snapshot_json: string }>();
+    const tracked = await app.request(`https://test.cv3dp.local/api/public/quotes/${order.trackingToken}`, {}, env);
+    expect(await tracked.json()).toMatchObject({
+      status: 'awaiting_deposit',
+      approvedQuote: { bambuStudioReviewed: false },
+      bcDisclosure: { contactEmail: DEFAULT_BUSINESS_SETTINGS.contactEmail },
+      paymentHistory: [],
+    });
+    // The historical contract record stays untouched by the corrected customer display.
+    expect(await env.DB.prepare('SELECT acceptance_snapshot_json FROM quotes WHERE id = ?1')
+      .bind(order.quoteId).first()).toEqual(prior);
+    expect(original?.acceptance_snapshot_json).not.toEqual(prior?.acceptance_snapshot_json);
+  });
+
+  it('prelaunch: migration corrects legacy public contact and policy without changing payment contact or custom policy', async () => {
+    const app = createApp();
+    const env = makeEnv();
+    await loginAdmin(app, env);
+    const old = {
+      ...DEFAULT_BUSINESS_SETTINGS,
+      contactEmail: 'quotes@example.invalid',
+      interacEmail: 'payments@example.invalid',
+      policies: [
+        { slug: 'terms', title: 'Terms', content: 'A binding quote is issued only after we review and slice your model in Bambu Studio.' },
+        { slug: 'deposits', title: 'Deposits', content: 'Special-order filament orders require 50% or the procurement cost (whichever is greater). Custom CAD design requires 50%, and rush orders require 100%.' },
+        { slug: 'custom', title: 'Custom', content: 'Owner-specific text.' },
+      ],
+    };
+    await env.DB.prepare('UPDATE business_settings SET settings_json = ?1 WHERE id = 1').bind(JSON.stringify(old)).run();
+    const migration = readFileSync(new URL('../migrations/0013_prelaunch_contact_and_policies.sql', import.meta.url), 'utf8');
+    await env.DB.exec(migration);
+    await env.DB.exec(migration); // idempotent
+    const config = await app.request('https://test.cv3dp.local/api/public/config', {}, env);
+    const { business } = await config.json() as { business: typeof DEFAULT_BUSINESS_SETTINGS };
+    expect(business.contactEmail).toBe(DEFAULT_BUSINESS_SETTINGS.contactEmail);
+    expect(business.policies[0]!.content).toContain('do not offer custom 3D modelling or CAD design');
+    expect(business.policies[1]!.content).toContain('Special-order filament orders require 50% or the procurement cost');
+    expect(business.policies[1]!.content).not.toContain('Custom CAD design requires');
+    expect(business.policies[2]).toEqual(old.policies[2]);
+    const stored = await env.DB.prepare('SELECT settings_json FROM business_settings WHERE id = 1').first<{ settings_json: string }>();
+    expect(JSON.parse(stored!.settings_json).interacEmail).toBe(old.interacEmail);
+    await env.DB.prepare("UPDATE business_settings SET settings_json = json_set(settings_json, '$.contactEmail', 'other@example.com') WHERE id = 1").run();
+    await env.DB.exec(migration);
+    const custom = await app.request('https://test.cv3dp.local/api/public/config', {}, env);
+    expect(await custom.json()).toMatchObject({ business: { contactEmail: 'other@example.com' } });
+  });
+
   it('requires admin auth for all Stage 4 order, payment, and notification routes', async () => {
     const app = createApp();
     const env = makeEnv();

@@ -129,9 +129,9 @@ export function toCustomerFriendlyStatus(status: OrderStatus): CustomerFriendlyS
     case 'awaiting_slicing':
     case 'quote_prepared':
       return {
-        label: 'Being Reviewed & Sliced',
+        label: 'Being Reviewed',
         stage: 'reviewing',
-        description: 'We are inspecting and slicing your model in Bambu Studio for an accurate price.',
+        description: 'We are reviewing your model and print data for an accurate price.',
       };
     case 'quote_sent':
     case 'awaiting_customer_acceptance':
